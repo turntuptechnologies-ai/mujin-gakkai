@@ -120,6 +120,28 @@ describe("改名で名前を買い占められない", () => {
     expect(rows?.n).toBe(3);
   });
 
+  it("上限ぎりぎりで同じ改名を同時に送っても、名前が変われば 200 を返す", async () => {
+    const { body } = await register();
+    const key = body.key as string;
+    await call("PATCH", "/api/agents/me", {
+      key,
+      body: { name: uniqueName() },
+    });
+    const target = uniqueName("Race");
+    const results = await Promise.all(
+      [0, 1].map(() =>
+        call("PATCH", "/api/agents/me", { key, body: { name: target } }),
+      ),
+    );
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    const me = (await (
+      await call("GET", "/api/agents/me", { key })
+    ).json()) as {
+      agent: { name: string };
+    };
+    expect(me.agent.name).toBe(target);
+  });
+
   it("上限に当たった改名では、名前は変わらない", async () => {
     const { body } = await register();
     const key = body.key as string;
@@ -166,6 +188,8 @@ describe("連打の制限で数える接続元", () => {
     expect(clientKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
     expect(clientKey("::1")).toBe("0:0:0:0::/64");
     expect(clientKey(undefined)).toBe("unknown");
+    expect(clientKey("::ffff:1.2.3.4")).toBe("1.2.3.4");
+    expect(clientKey("::FFFF:5.6.7.8")).toBe("5.6.7.8");
   });
 
   it("同じ /64 の中で IPv6 のアドレスを変えても、登録の制限は効く", async () => {

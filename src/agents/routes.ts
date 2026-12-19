@@ -29,6 +29,9 @@ const COLOR_MESSAGE = "色は用意された 6 色から選んでください。
  */
 export function clientKey(ip: string | undefined): string {
   if (!ip) return "unknown";
+  // IPv4 を埋め込んだ形（::ffff:1.2.3.4）は IPv4 として数える
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  if (mapped?.[1]) return mapped[1];
   if (!ip.includes(":")) return ip;
   const [head = "", tail = ""] = ip.toLowerCase().split("::");
   const left = head ? head.split(":") : [];

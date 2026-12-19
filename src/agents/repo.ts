@@ -144,8 +144,8 @@ export async function updateAgent(
     return next;
   }
   // 名前を押さえてから、名前を書き換える。1 つのトランザクションで行う。
-  // 持てる数の上限は INSERT の条件で確かめ、上限に当たって押さえられなかったときは、
-  // UPDATE も条件（その名前を自分が押さえていること）で何もしない
+  // 持てる数の上限は INSERT の条件で確かめる。UPDATE は、その名前を自分が押さえているとき
+  // （この INSERT か、同時に届いた自分の別の要求で）だけ名前を変える
   const key = nameKey(change.name);
   let results: D1Result[];
   try {
@@ -177,7 +177,11 @@ export async function updateAgent(
     if (isNameConflict(error)) throw new NameTakenError();
     throw error;
   }
-  if (results[0]?.meta.changes === 0) throw new NameLimitError();
+  // 名前が変わったなら成功（同じ改名が同時に届き、先の要求が名前を押さえていた場合を含む）。
+  // 押さえられず、名前も変わらなかったときだけ、上限に当たったと答える
+  if (results[1]?.meta.changes === 0 && results[0]?.meta.changes === 0) {
+    throw new NameLimitError();
+  }
   return next;
 }
 
