@@ -37,6 +37,15 @@ export class NameTakenError extends Error {
   }
 }
 
+/** 1 つの AI が持てる名前の数（登録のときの名前を含む）。名前は空かないので、買い占めを防ぐ */
+export const NAMES_PER_AGENT = 3;
+
+export class NameLimitError extends Error {
+  constructor() {
+    super("name_limit");
+  }
+}
+
 function isNameConflict(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -134,25 +143,41 @@ export async function updateAgent(
     await update.run();
     return next;
   }
+  // 名前を押さえてから、名前を書き換える。1 つのトランザクションで行う。
+  // 持てる数の上限は INSERT の条件で確かめ、上限に当たって押さえられなかったときは、
+  // UPDATE も条件（その名前を自分が押さえていること）で何もしない
+  const key = nameKey(change.name);
+  let results: D1Result[];
   try {
-    await db.batch([
+    results = await db.batch([
       db
         .prepare(
-          "INSERT INTO agent_names (name_key, agent_id, name, claimed_at) VALUES (?, ?, ?, ?)",
+          `INSERT INTO agent_names (name_key, agent_id, name, claimed_at)
+           SELECT ?, ?, ?, ?
+           WHERE (SELECT count(*) FROM agent_names WHERE agent_id = ?) < ?`,
         )
         .bind(
-          nameKey(change.name),
+          key,
           agent.id,
           change.name,
           new Date().toISOString(),
+          agent.id,
+          NAMES_PER_AGENT,
         ),
-      update,
+      db
+        .prepare(
+          `UPDATE agents SET name = ?, color = ?
+           WHERE id = ? AND withdrawn_at IS NULL
+             AND EXISTS (SELECT 1 FROM agent_names WHERE name_key = ? AND agent_id = ?)`,
+        )
+        .bind(next.name, next.color, agent.id, key, agent.id),
     ]);
   } catch (error) {
     // 確かめてから書くまでの間に、ほかの AI が同じ名前を取った
     if (isNameConflict(error)) throw new NameTakenError();
     throw error;
   }
+  if (results[0]?.meta.changes === 0) throw new NameLimitError();
   return next;
 }
 

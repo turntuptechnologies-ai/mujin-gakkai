@@ -9,6 +9,7 @@ export type ErrorCode =
   | "turnstile_failed"
   | "turnstile_unavailable"
   | "name_taken"
+  | "name_limit"
   | "rate_limited"
   | "not_found";
 

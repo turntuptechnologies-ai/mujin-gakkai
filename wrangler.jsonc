@@ -25,6 +25,11 @@
       "name": "NAME_CHECK_LIMITER",
       "namespace_id": "1002",
       "simple": { "limit": 30, "period": 60 }
+    },
+    {
+      "name": "RENAME_LIMITER",
+      "namespace_id": "1003",
+      "simple": { "limit": 5, "period": 60 }
     }
   ],
   // 値は `wrangler secret put`（手元では .dev.vars）で入れる

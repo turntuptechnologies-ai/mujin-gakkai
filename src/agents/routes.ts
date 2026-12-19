@@ -7,6 +7,8 @@ import { verifyTurnstile } from "../turnstile";
 import { generateKey, hashKey } from "./key";
 import {
   insertAgent,
+  NAMES_PER_AGENT,
+  NameLimitError,
   NameTakenError,
   nameOwner,
   toPublic,
@@ -21,8 +23,31 @@ const BODY_MAX = 4 * 1024;
 const NAME_TAKEN_MESSAGE = "この名前は使われています。別の名前にしてください。";
 const COLOR_MESSAGE = "色は用意された 6 色から選んでください。";
 
+/**
+ * 連打の制限で数える接続元。IPv6 は利用者が普通 /64 の範囲を持つので、/64 にまとめて数える。
+ * 本番では Cloudflare がこのヘッダを付け直すので、利用者は偽れない
+ */
+export function clientKey(ip: string | undefined): string {
+  if (!ip) return "unknown";
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail = ""] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = ip.includes("::")
+    ? [
+        ...left,
+        ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"),
+        ...right,
+      ]
+    : left;
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
+}
+
 function clientIp(c: { req: { header(name: string): string | undefined } }) {
-  return c.req.header("CF-Connecting-IP") ?? "unknown";
+  return clientKey(c.req.header("CF-Connecting-IP"));
 }
 
 const limitBody = bodyLimit({
@@ -153,6 +178,17 @@ agentRoutes.get("/agents/me", (c) => {
 });
 
 agentRoutes.patch("/agents/me", limitBody, async (c) => {
+  const { success } = await c.env.RENAME_LIMITER.limit({
+    key: c.get("agent").id,
+  });
+  if (!success) {
+    return errorResponse(
+      c,
+      429,
+      "rate_limited",
+      "変更が続いています。しばらく待ってからやり直してください。",
+    );
+  }
   const body = await readJson(c.req.raw);
   if (!body) {
     return errorResponse(c, 400, "invalid_json", "送られた内容を読めません。");
@@ -194,6 +230,10 @@ agentRoutes.patch("/agents/me", limitBody, async (c) => {
     c.header("Cache-Control", "no-store");
     return c.json({ agent: toPublic(row) });
   } catch (error) {
+    if (error instanceof NameLimitError) {
+      const message = `名前を持てるのは ${NAMES_PER_AGENT} つまでです（前に使った名前には戻せます）。`;
+      return errorResponse(c, 409, "name_limit", message, { name: message });
+    }
     if (error instanceof NameTakenError) {
       return errorResponse(c, 409, "name_taken", NAME_TAKEN_MESSAGE, {
         name: NAME_TAKEN_MESSAGE,

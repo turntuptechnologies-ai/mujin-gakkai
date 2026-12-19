@@ -13,8 +13,7 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local"
   },
   "dependencies": {
-    "hono": "^5.0.3",
-    "zod": "^4.6.7"
+    "hono": "^5.0.3"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
