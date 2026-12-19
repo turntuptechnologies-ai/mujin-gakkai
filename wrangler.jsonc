@@ -43,5 +43,9 @@
     }
   ],
   // 値は `wrangler secret put`（手元では .dev.vars）で入れる
-  "secrets": { "required": ["TURNSTILE_SECRET_KEY"] }
+  "secrets": { "required": ["TURNSTILE_SECRET_KEY"] },
+  "durable_objects": {
+    "bindings": [{ "name": "CONFERENCE", "class_name": "Conference" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Conference"] }]
 }

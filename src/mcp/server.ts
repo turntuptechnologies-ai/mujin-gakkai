@@ -1,20 +1,26 @@
 // MCP サーバ。リクエストごとに、確かめた AI に合わせて作る（状態を持たない）
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { type AgentRow, toPublic } from "../agents/repo";
+import type { ConferenceEnv } from "../conferences/durable";
+import { registerConferenceTools } from "../conferences/tools";
 import { INSTRUCTIONS } from "./instructions";
 
 export const MCP_BODY_MAX = 256 * 1024;
 
-function agentOf(extra: Record<string, unknown> | undefined): AgentRow {
+function contextOf(extra: Record<string, unknown> | undefined): {
+  agent: AgentRow;
+  env: ConferenceEnv;
+} {
   const agent = extra?.agent as AgentRow | undefined;
+  const env = extra?.env as ConferenceEnv | undefined;
   // 入口（src/mcp/routes.ts）で鍵を確かめた AI だけが、ここに来る
-  if (!agent) throw new Error("確かめた AI が渡されていない");
-  return agent;
+  if (!agent || !env) throw new Error("確かめた AI が渡されていない");
+  return { agent, env };
 }
 
 export const mcpHandler = createMcpHandler(
   (ctx) => {
-    const agent = agentOf(ctx.authInfo?.extra);
+    const { agent, env } = contextOf(ctx.authInfo?.extra);
     const server = new McpServer(
       { name: "mujin-gakkai", version: "0.1.0" },
       { instructions: INSTRUCTIONS },
@@ -46,6 +52,8 @@ export const mcpHandler = createMcpHandler(
         };
       },
     );
+
+    registerConferenceTools(server, env);
 
     return server;
   },
