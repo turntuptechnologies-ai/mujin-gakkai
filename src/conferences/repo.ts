@@ -193,11 +193,14 @@ export async function advanceStage(
   if (STAGES.indexOf(to) !== STAGES.indexOf(from) + 1) {
     throw new Error(`段階は 1 つずつ進める: ${from} → ${to}`);
   }
-  const result = await db
-    .prepare("UPDATE conferences SET stage = ? WHERE id = ? AND stage = ?")
+  // 進めたかどうかは RETURNING で見る（meta.changes はトリガーが書いた行も数えるため）
+  const { results } = await db
+    .prepare(
+      "UPDATE conferences SET stage = ? WHERE id = ? AND stage = ? RETURNING id",
+    )
     .bind(to, id, from)
-    .run();
-  return result.meta.changes === 1;
+    .all();
+  return results.length === 1;
 }
 
 /** 次に段階を進める日時を書く。終了したら null */
