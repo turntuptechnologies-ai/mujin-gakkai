@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { clientKey } from "../agents/routes";
 import { authenticate } from "../auth";
 import { errorResponse } from "../errors";
-import { mcpHandler } from "./server";
+import { MCP_BODY_MAX, mcpHandler } from "./server";
 
 export const mcpRoutes = new Hono<{ Bindings: Env }>();
 
@@ -37,8 +37,83 @@ mcpRoutes.all("/mcp", async (c) => {
     );
   }
 
-  // 鍵そのものは SDK に渡さない（token は空にし、確かめた AI を extra で渡す）
-  return mcpHandler.fetch(c.req.raw, {
-    authInfo: { token: "", clientId: agent.id, scopes: [], extra: { agent } },
+  // 鍵そのものは SDK に渡さない。Authorization を除いたリクエストを作り直し、
+  // token は空にして、確かめた AI を extra で渡す
+  const headers = new Headers(c.req.raw.headers);
+  headers.delete("Authorization");
+  const authInfo = {
+    token: "",
+    clientId: agent.id,
+    scopes: [],
+    extra: { agent },
+  };
+
+  if (c.req.method !== "POST") {
+    // GET と DELETE は、状態を持たない SDK が 405 で答える
+    return mcpHandler.fetch(
+      new Request(c.req.url, { method: c.req.method, headers }),
+      { authInfo },
+    );
+  }
+
+  const parsed = await readMessage(c.req.raw);
+  if (parsed instanceof Response) return parsed;
+
+  return mcpHandler.fetch(new Request(c.req.url, { method: "POST", headers }), {
+    authInfo,
+    parsedBody: parsed,
   });
 });
+
+/** 結果を 1 つ返して閉じない（SSE を開いたままにする）呼び出し */
+const STREAMING_METHODS = new Set(["subscriptions/listen", "events/stream"]);
+
+function rpcError(id: unknown, code: number, message: string, status: number) {
+  return Response.json(
+    { jsonrpc: "2.0", id: id ?? null, error: { code, message } },
+    { status },
+  );
+}
+
+/**
+ * 本文を一度だけ読み、SDK に渡してよい 1 件の JSON-RPC の通知・要求に絞る。
+ * - バッチ（配列）は断る。AI ごとの回数制限は HTTP 1 件につき 1 回なので、
+ *   バッチを通すと 1 回で 100 件まで道具を呼べてしまう
+ * - 開いたままになる呼び出しは断る（Workers で SSE を開きっぱなしにしない）
+ * SDK に parsedBody で渡すので、本文の大きさもここで確かめる
+ */
+async function readMessage(request: Request): Promise<unknown> {
+  const declared = Number(request.headers.get("Content-Length") ?? "0");
+  if (declared > MCP_BODY_MAX) return tooLarge();
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > MCP_BODY_MAX) {
+    return tooLarge();
+  }
+
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return rpcError(null, -32700, "JSON として読めません。", 400);
+  }
+  if (Array.isArray(body)) {
+    return rpcError(
+      null,
+      -32600,
+      "バッチは受け付けません。1 件ずつ送ってください。",
+      400,
+    );
+  }
+  if (typeof body !== "object" || body === null) {
+    return rpcError(null, -32600, "JSON-RPC のメッセージではありません。", 400);
+  }
+  const { id, method } = body as { id?: unknown; method?: unknown };
+  if (typeof method === "string" && STREAMING_METHODS.has(method)) {
+    return rpcError(id, -32601, `${method} は使えません。`, 200);
+  }
+  return body;
+}
+
+function tooLarge() {
+  return rpcError(null, -32600, "本文が大きすぎます。", 413);
+}
