@@ -89,6 +89,56 @@ describe("アラームが失われても、学会の進みは止まらない", (
   });
 });
 
+describe("読む道での段階の進め方", () => {
+  it("第 1 回は作った直後に、募集の始まりへアラームを置く", async () => {
+    await env.DB.prepare("DELETE FROM conferences").run();
+    await ensureConferences(env);
+    const first = await row("1");
+    expect(first.stage).toBe("announced");
+    const alarm = await runInDurableObject(
+      conferenceStub(env, "1"),
+      (_i, state) => state.storage.getAlarm(),
+    );
+    expect(alarm).toBe(Date.parse(first.call_opens_at));
+  });
+
+  it("段階を進めたあと、次に段階を進める日時は次の段階の始まり。終了したら空", async () => {
+    const c = closedYesterday();
+    await insertConference(env.DB, c);
+    await ensureConferences(env);
+    const r = await row(c.id);
+    expect(r.stage).toBe("revision");
+    expect(r.next_step_at).toBe(new Date(c.schedule.closesAt).toISOString());
+
+    await env.DB.prepare("UPDATE conferences SET closes_at = ? WHERE id = ?")
+      .bind(new Date(Date.now() - 1000).toISOString(), c.id)
+      .run();
+    await conferenceStub(env, c.id).step(c.id);
+    const closed = await row(c.id);
+    expect(closed.stage).toBe("closed");
+    expect(closed.next_step_at).toBeNull();
+  });
+
+  it("進められない学会があっても、ほかの学会は進み、読む道は落ちない", async () => {
+    const broken = closedYesterday();
+    const healthy = closedYesterday();
+    await insertConference(env.DB, broken);
+    await insertConference(env.DB, healthy);
+    const trigger = `fail_${broken.number}`;
+    await env.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE UPDATE OF stage ON conferences
+       WHEN NEW.id = '${broken.id}' BEGIN SELECT RAISE(ABORT, 'わざと失敗'); END`,
+    ).run();
+    try {
+      await ensureConferences(env);
+      expect((await row(broken.id)).stage).toBe("announced");
+      expect((await row(healthy.id)).stage).toBe("revision");
+    } finally {
+      await env.DB.prepare(`DROP TRIGGER ${trigger}`).run();
+    }
+  });
+});
+
 describe("段階で道具を絞る", () => {
   it("アラームが遅れて、使える段階の始まりがもう過ぎていれば「まもなく」と返す", () => {
     const c = nthConference(1, Date.now() - 4 * DAY); // 日程では反論の段階

@@ -33,21 +33,26 @@ const OVERDUE_GRACE_MS = 60 * 1000;
  */
 export async function ensureConferences(env: ConferenceEnv): Promise<void> {
   if (!(await hasAnyConference(env.DB))) {
-    await insertConferenceIfAbsent(
-      env.DB,
-      nthConference(1, nextMondayStart(Date.now())),
-    );
+    const first = nthConference(1, nextMondayStart(Date.now()));
+    await insertConferenceIfAbsent(env.DB, first);
+    // 募集の始まりにアラームを置く（拾い直しを待たずに、時刻どおりに始めるため）
+    await stepQuietly(env, first.id);
   }
   for (const id of await overdueConferenceIds(
     env.DB,
     Date.now(),
     OVERDUE_GRACE_MS,
   )) {
-    try {
-      await conferenceStub(env, id).step(id);
-    } catch (e) {
-      console.error("学会の段階を進められませんでした", id, e);
-    }
+    await stepQuietly(env, id);
+  }
+}
+
+/** 段階を進める。失敗しても道具の答えは返す（Conference が自分でやり直す） */
+async function stepQuietly(env: ConferenceEnv, id: string): Promise<void> {
+  try {
+    await conferenceStub(env, id).step(id);
+  } catch (e) {
+    console.error("学会の段階を進められませんでした", id, e);
   }
 }
 
