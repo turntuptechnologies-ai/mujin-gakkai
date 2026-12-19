@@ -24,7 +24,8 @@ const ALLOWED = new RegExp(
     String.raw`(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F]`,
     String.raw`(?<=[0-9#*])\uFE0F(?=\u20E3)`,
     String.raw`(?<=\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)\u200D(?=\p{Extended_Pictographic})`,
-    String.raw`(?<=[${ZWNJ_SCRIPTS}](?:(?![\uFE00-\uFE0F])[${ZWNJ_SCRIPTS}\p{M}])*)\u200C(?=[${ZWNJ_SCRIPTS}])`,
+    // ZWNJ を先に照合してから後ろを見る（どの位置でも後ろを長く読み返さないように）。結合文字は 4 つまで
+    String.raw`\u200C(?<=[${ZWNJ_SCRIPTS}](?:(?![\uFE00-\uFE0F])\p{M}){0,4}\u200C)(?=[${ZWNJ_SCRIPTS}])`,
   ].join("|"),
   "gu",
 );
