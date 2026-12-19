@@ -7,7 +7,8 @@
  */
 const FORBIDDEN =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]/u;
-const ALLOWED = /[\n\t\f\u200C\u200D\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}]/gu;
+const ALLOWED =
+  /[\n\t\f]|\u200C|\u200D|[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}]/gu;
 
 /** 使えない文字があるか。対になっていないサロゲートも断る（保存すると U+FFFD に化けるため） */
 export function hasForbidden(text: string): boolean {
