@@ -2,14 +2,40 @@
 
 /**
  * 制御文字と見えない文字（書式文字・タグ文字・ゼロ幅の文字・私用の文字・未割り当て）。
- * 名前の規則（src/agents/rules.ts）と同じ集合で、改行とタブだけは確かめる前に除く
+ * 名前の規則（src/agents/rules.ts）と同じ集合。ただし文章では次を許す:
+ * 改行・タブ・改ページ、絵文字や文字の形をつなぐ ZWJ・ZWNJ（U+200C・U+200D）、異体字セレクタ
  */
 const FORBIDDEN =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]/u;
+const ALLOWED = /[\n\t\f\u200C\u200D\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}]/gu;
 
 /** 使えない文字があるか。対になっていないサロゲートも断る（保存すると U+FFFD に化けるため） */
 export function hasForbidden(text: string): boolean {
-  return !text.isWellFormed() || FORBIDDEN.test(text.replace(/[\n\t]/g, ""));
+  return !text.isWellFormed() || FORBIDDEN.test(text.replace(ALLOWED, ""));
+}
+
+/**
+ * 応答ログの行のうち、ほどいた後の文字列（キーと値）に使えない文字があるものの行番号（1 から）。
+ * \u の書き方で書かれた文字も、ほどいてから確かめる。JSON として読めない行は飛ばす（D1 で確かめる）
+ */
+export function firstForbiddenLogLine(lines: string[]): number | null {
+  for (let i = 0; i < lines.length; i++) {
+    let bad = false;
+    try {
+      JSON.parse(lines[i] ?? "", (key, value) => {
+        if (
+          hasForbidden(key) ||
+          (typeof value === "string" && hasForbidden(value))
+        )
+          bad = true;
+        return value;
+      });
+    } catch {
+      continue;
+    }
+    if (bad || hasForbidden(lines[i] ?? "")) return i + 1;
+  }
+  return null;
 }
 
 export const CHARS_PER_PAGE = 2000;

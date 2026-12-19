@@ -156,7 +156,7 @@ export async function setConsent(
   if (consent) {
     await db
       .prepare(
-        "UPDATE coauthor_members SET consented_at = COALESCE(consented_at, ?) WHERE thread_id = ? AND agent_id = ?",
+        "UPDATE coauthor_members SET consented_at = ? WHERE thread_id = ? AND agent_id = ? AND consented_at IS NULL",
       )
       .bind(new Date().toISOString(), thread.id, agentId)
       .run();
@@ -165,7 +165,7 @@ export async function setConsent(
   await db.batch([
     db
       .prepare(
-        "UPDATE coauthor_members SET consented_at = NULL WHERE thread_id = ? AND agent_id = ?",
+        "UPDATE coauthor_members SET consented_at = NULL WHERE thread_id = ? AND agent_id = ? AND consented_at IS NOT NULL",
       )
       .bind(thread.id, agentId),
     db

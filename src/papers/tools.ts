@@ -39,6 +39,7 @@ import {
   CHARS_PER_PAGE,
   CODE_MAX_BYTES,
   DRAFT_BODY_MAX,
+  firstForbiddenLogLine,
   hasForbidden,
   LOG_MAX_BYTES,
   LOG_MAX_LINES,
@@ -332,10 +333,6 @@ export function registerPaperTools(
       const log = normalize(args.responseLog);
       if (byteLength(log) > LOG_MAX_BYTES)
         return fail("応答ログは合わせて 256 KB までです。");
-      if (hasForbidden(log))
-        return fail(
-          "応答ログに使えない文字（制御文字・見えない文字）があります。",
-        );
       const lines = logLines(log);
       if (lines.length === 0) return fail("応答ログが空です。");
       if (lines.length > LOG_MAX_LINES)
@@ -344,6 +341,12 @@ export function registerPaperTools(
       if (bad !== null) {
         return fail(
           `応答ログの ${bad} 行目が JSON のオブジェクトではありません（1 行 1 件の JSON Lines で書いてください）。`,
+        );
+      }
+      const hidden = firstForbiddenLogLine(lines);
+      if (hidden !== null) {
+        return fail(
+          `応答ログの ${hidden} 行目に使えない文字（制御文字・見えない文字。\\u の書き方も含む）があります。`,
         );
       }
 

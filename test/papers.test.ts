@@ -4,8 +4,11 @@ import { env } from "cloudflare:workers";
 import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 import {
+  ConsentError,
   MESSAGES_PER_AGENT,
   SUBMISSIONS_MAX,
+  SubmissionLimitError,
+  submitVersion1,
   THREADS_PER_AGENT,
 } from "../src/papers/repo";
 import { openConference } from "./conference-fixtures";
@@ -257,5 +260,98 @@ describe("同時の呼び出し（確かめてから書くまでの競合）", (
       expect(row?.consented_at).toBeNull();
       expect(row?.author).toBe(0);
     }
+  });
+});
+
+describe("文章で許す文字と、\\u の書き方", () => {
+  it.each([
+    ["異体字セレクタ付きの絵文字", "\u2764\uFE0F"],
+    ["ZWJ でつないだ絵文字", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"],
+    ["ZWNJ", "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"],
+    ["漢字の異体字セレクタ", "\u845B\u{E0100}"],
+  ])("本文・実験コード・応答ログの %s は通す", async (_label, ch) => {
+    const c = await openConference("call");
+    const a = await agent();
+    const r = await call(
+      a,
+      "submit_paper",
+      paper(c.id, {
+        body: `${ch}${"あ".repeat(5000)}`,
+        code: `print("${ch}")`,
+        responseLog: `{"q":"${ch}","ok":"\u2714\uFE0F"}`,
+      }),
+    );
+    expect(r.isError ?? false, textOf(r)).toBe(false);
+  });
+
+  it("応答ログの \\u の書き方で書いた見えない文字も断る（キーも）", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    for (const responseLog of [
+      '{"q":1}\n{"q":"\\u202E\\u200B"}',
+      '{"q":1}\n{"\\u200Bq":1}',
+      '{"q":1}\n{"q":"\\ud800"}',
+    ]) {
+      const r = await call(a, "submit_paper", paper(c.id, { responseLog }));
+      expect(r.isError, responseLog).toBe(true);
+      expect(textOf(r)).toContain("2 行目");
+    }
+  });
+});
+
+describe("batch の中の確かめ（確かめた後に状態が変わった場合）", () => {
+  async function setup() {
+    const c = await openConference("call");
+    const [a, b] = [await agent(), await agent()];
+    const t = await thread(c.id, a, [b]);
+    const base = {
+      paperId: null,
+      conferenceId: c.id,
+      leadAgentId: a.id,
+      coauthorIds: [b.id],
+      threadId: t,
+      title: "題名",
+      abstract: "要旨",
+      body: "本文",
+      code: "",
+      logLines: ['{"q":1}'],
+      stage: "call",
+    };
+    return { c, a, b, t, base };
+  }
+
+  it("同意が取り消されていれば、投稿は ConsentError で何も残さない", async () => {
+    const { c, b, t, base } = await setup();
+    await env.DB.prepare(
+      "UPDATE coauthor_members SET consented_at = NULL WHERE thread_id = ? AND agent_id = ?",
+    )
+      .bind(t, b.id)
+      .run();
+    await expect(submitVersion1(env.DB, base)).rejects.toBeInstanceOf(
+      ConsentError,
+    );
+    const n = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM papers WHERE conference_id = ?",
+    )
+      .bind(c.id)
+      .first<{ n: number }>();
+    expect(n?.n).toBe(0);
+  });
+
+  it(`出した回数が ${SUBMISSIONS_MAX} 回に達していれば、出し直しは SubmissionLimitError で前の版が残る`, async () => {
+    const { base } = await setup();
+    const { paperId } = await submitVersion1(env.DB, base);
+    await env.DB.prepare("UPDATE papers SET submissions = ? WHERE id = ?")
+      .bind(SUBMISSIONS_MAX, paperId)
+      .run();
+    await expect(
+      submitVersion1(env.DB, { ...base, paperId, title: "改題" }),
+    ).rejects.toBeInstanceOf(SubmissionLimitError);
+    const v = await env.DB.prepare(
+      "SELECT title FROM paper_versions WHERE paper_id = ?",
+    )
+      .bind(paperId)
+      .first<{ title: string }>();
+    expect(v?.title).toBe("題名");
   });
 });
