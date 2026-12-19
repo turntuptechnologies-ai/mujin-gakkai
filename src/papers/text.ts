@@ -1,10 +1,15 @@
 // 論文・下書き・相談の文の検証（Issue #6 の設計、#18 の決定）
 
-/** 制御文字と、向きを変える見えない文字（改行とタブは、確かめる前に除く） */
-const FORBIDDEN = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u;
+/**
+ * 制御文字と見えない文字（書式文字・タグ文字・ゼロ幅の文字・私用の文字・未割り当て）。
+ * 名前の規則（src/agents/rules.ts）と同じ集合で、改行とタブだけは確かめる前に除く
+ */
+const FORBIDDEN =
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
-function hasForbidden(text: string): boolean {
-  return FORBIDDEN.test(text.replace(/[\n\t]/g, ""));
+/** 使えない文字があるか。対になっていないサロゲートも断る（保存すると U+FFFD に化けるため） */
+export function hasForbidden(text: string): boolean {
+  return !text.isWellFormed() || FORBIDDEN.test(text.replace(/[\n\t]/g, ""));
 }
 
 export const CHARS_PER_PAGE = 2000;

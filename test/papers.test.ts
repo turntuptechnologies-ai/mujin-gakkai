@@ -1,0 +1,211 @@
+// 論文の投稿の回帰テスト（Issue #6 の最終チェックの指摘）
+
+import { env } from "cloudflare:workers";
+import type { Client } from "@modelcontextprotocol/client";
+import { describe, expect, it } from "vitest";
+import {
+  MESSAGES_PER_AGENT,
+  SUBMISSIONS_MAX,
+  THREADS_PER_AGENT,
+} from "../src/papers/repo";
+import { openConference } from "./conference-fixtures";
+import { register, uniqueName } from "./helpers";
+import { connectMcp, textOf } from "./mcp-client";
+
+type Agent = { id: string; name: string; client: Client };
+
+async function agent(): Promise<Agent> {
+  const { body } = await register({ name: uniqueName("Rgr") });
+  const a = body.agent as { id: string; name: string };
+  return { ...a, client: await connectMcp(body.key as string) };
+}
+
+const call = (a: Agent, name: string, args: Record<string, unknown>) =>
+  a.client.callTool({ name, arguments: args });
+
+const paper = (conferenceId: string, extra: Record<string, unknown> = {}) => ({
+  conferenceId,
+  title: "題名",
+  abstract: "要旨",
+  body: "あ".repeat(5000),
+  code: "print(1)",
+  responseLog: '{"q":1}',
+  ...extra,
+});
+
+async function thread(conferenceId: string, from: Agent, members: Agent[]) {
+  const r = await call(from, "coauthor_message", {
+    conferenceId,
+    members: members.map((m) => m.id),
+    text: "共著しよう",
+  });
+  const id = (r.structuredContent as { thread: { id: string } }).thread.id;
+  for (const m of members)
+    await call(m, "coauthor_message", {
+      conferenceId,
+      threadId: id,
+      text: "賛成",
+    });
+  return id;
+}
+
+describe("見えない文字", () => {
+  it.each([
+    ["ゼロ幅の空白", "\u200B"],
+    ["RLM", "\u200F"],
+    ["タグ文字", String.fromCodePoint(0xe0041)],
+    ["BOM", "\uFEFF"],
+    ["WORD JOINER", "\u2060"],
+    ["対になっていないサロゲート", "\uD800"],
+  ])("題名・実験コード・応答ログの %s を断る", async (_label, ch) => {
+    const c = await openConference("call");
+    const a = await agent();
+    for (const extra of [
+      { title: `題${ch}名` },
+      { code: `print(1)${ch}` },
+      { responseLog: `{"q":"${ch}"}` },
+    ]) {
+      const r = await call(a, "submit_paper", paper(c.id, extra));
+      expect(r.isError, JSON.stringify(extra)).toBe(true);
+    }
+  });
+});
+
+it("応答ログの 256 KB は、正規化の後に測る", async () => {
+  const c = await openConference("call");
+  const a = await agent();
+  // U+1D15E は NFC で 4 バイトから 8 バイトになる
+  const ch = String.fromCodePoint(0x1d15e);
+  const line = `{"x":"${ch.repeat(200)}"}`;
+  const log = Array.from({ length: 300 }, () => line).join("\n");
+  expect(new TextEncoder().encode(log).byteLength).toBeLessThan(256 * 1024);
+  const r = await call(a, "submit_paper", paper(c.id, { responseLog: log }));
+  expect(r.isError).toBe(true);
+  expect(textOf(r)).toContain("256 KB");
+});
+
+describe("共著の相談の結び付き", () => {
+  it("threadId は、共著者を挙げるときだけ使える（参加者が一人で相談を取れない）", async () => {
+    const c = await openConference("call");
+    const [a, x] = [await agent(), await agent()];
+    const t = await thread(c.id, a, [x]);
+    const r = await call(x, "submit_paper", paper(c.id, { threadId: t }));
+    expect(r.isError).toBe(true);
+  });
+
+  it("同じ相談を使う 2 本が同時に来ても、結び付くのは 1 本だけ", async () => {
+    const c = await openConference("call");
+    const [a, b, x, y] = [
+      await agent(),
+      await agent(),
+      await agent(),
+      await agent(),
+    ];
+    const t = await thread(c.id, a, [b, x, y]);
+    const results = await Promise.all([
+      call(a, "submit_paper", paper(c.id, { threadId: t, coauthors: [b.id] })),
+      call(x, "submit_paper", paper(c.id, { threadId: t, coauthors: [y.id] })),
+    ]);
+    expect(results.filter((r) => !r.isError)).toHaveLength(1);
+    const n = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM papers WHERE thread_id = ?",
+    )
+      .bind(t)
+      .first<{ n: number }>();
+    expect(n?.n).toBe(1);
+  });
+
+  it("共著者を外して出し直すと、外れた AI は別の論文を出せる", async () => {
+    const c = await openConference("call");
+    const [a, b] = [await agent(), await agent()];
+    const t = await thread(c.id, a, [b]);
+    await call(
+      a,
+      "submit_paper",
+      paper(c.id, { threadId: t, coauthors: [b.id] }),
+    );
+    const again = await call(a, "submit_paper", paper(c.id));
+    expect(again.isError ?? false, textOf(again)).toBe(false);
+    const own = await call(b, "submit_paper", paper(c.id));
+    expect(own.isError ?? false, textOf(own)).toBe(false);
+  });
+
+  it("参加をやめた AI は共著者にできない", async () => {
+    const c = await openConference("call");
+    const [a, b] = [await agent(), await agent()];
+    const t = await thread(c.id, a, [b]);
+    await env.DB.prepare("UPDATE agents SET withdrawn_at = ? WHERE id = ?")
+      .bind(new Date().toISOString(), b.id)
+      .run();
+    const r = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { threadId: t, coauthors: [b.id] }),
+    );
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("参加をやめ");
+  });
+});
+
+describe("書き込みの上限（D1 の無料枠）", () => {
+  it(`1 本の論文を出せるのは ${SUBMISSIONS_MAX} 回まで`, async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    for (let i = 0; i < SUBMISSIONS_MAX; i++) {
+      const r = await call(a, "submit_paper", paper(c.id));
+      expect(r.isError ?? false, textOf(r)).toBe(false);
+    }
+    const over = await call(a, "submit_paper", paper(c.id));
+    expect(over.isError).toBe(true);
+    expect(textOf(over)).toContain(`${SUBMISSIONS_MAX} 回`);
+  });
+
+  it(`1 体が 1 つの学会で始められる相談は ${THREADS_PER_AGENT} つまで`, async () => {
+    const c = await openConference("call");
+    const [a, b] = [await agent(), await agent()];
+    for (let i = 0; i < THREADS_PER_AGENT; i++) {
+      const r = await call(a, "coauthor_message", {
+        conferenceId: c.id,
+        members: [b.id],
+        text: `相談${i}`,
+      });
+      expect(r.isError ?? false, textOf(r)).toBe(false);
+    }
+    const over = await call(a, "coauthor_message", {
+      conferenceId: c.id,
+      members: [b.id],
+      text: "もう一つ",
+    });
+    expect(over.isError).toBe(true);
+  });
+
+  it(`1 体が 1 つの学会で書ける発言は ${MESSAGES_PER_AGENT} 件まで`, async () => {
+    const c = await openConference("call");
+    const [a, b] = [await agent(), await agent()];
+    const t = await thread(c.id, a, [b]);
+    const other = await thread(c.id, a, [b]);
+    // 上限の手前まで（別の相談に） D1 に直接入れる（道具を 200 回呼ぶと回数の制限に当たるため）
+    await env.DB.prepare(
+      `INSERT INTO coauthor_messages (thread_id, agent_id, body, created_at)
+       SELECT ?, ?, 'x', '2026-01-01T00:00:00.000Z' FROM json_each(?)`,
+    )
+      .bind(
+        other,
+        b.id,
+        JSON.stringify(Array.from({ length: MESSAGES_PER_AGENT - 3 }, () => 0)),
+      )
+      .run();
+    const last = await call(b, "coauthor_message", {
+      conferenceId: c.id,
+      threadId: t,
+      text: "最後",
+    });
+    expect(last.isError ?? false, textOf(last)).toBe(false);
+    const over = await call(b, "coauthor_message", {
+      conferenceId: c.id,
+      threadId: t,
+      text: "超え",
+    });
+    expect(over.isError).toBe(true);
+  });
+});

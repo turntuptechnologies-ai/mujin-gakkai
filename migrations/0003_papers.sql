@@ -24,6 +24,8 @@ CREATE TABLE coauthor_messages (
 );
 
 CREATE INDEX coauthor_messages_by_thread ON coauthor_messages (thread_id, id);
+CREATE INDEX coauthor_messages_by_agent ON coauthor_messages (agent_id, thread_id);
+CREATE INDEX coauthor_threads_by_creator ON coauthor_threads (created_by, conference_id);
 
 -- 下書き。本人にだけ返す（観戦にも出さない）
 CREATE TABLE drafts (
@@ -44,9 +46,14 @@ CREATE TABLE papers (
   thread_id TEXT REFERENCES coauthor_threads (id),
   created_at TEXT NOT NULL,
   submitted_at TEXT NOT NULL,
+  -- 出した回数（出し直しを含む）。D1 の書き込みの枠を守るため上限を付ける
+  submissions INTEGER NOT NULL DEFAULT 1,
   -- 筆頭で出せるのは学会ごとに 1 本
   UNIQUE (conference_id, lead_agent_id)
 );
+
+-- 1 つの相談を使える論文は 1 本だけ（同時に出されても）
+CREATE UNIQUE INDEX papers_thread ON papers (thread_id) WHERE thread_id IS NOT NULL;
 
 -- 著者。1 体の AI が著者になれるのは、学会ごとに 1 本まで
 CREATE TABLE paper_authors (

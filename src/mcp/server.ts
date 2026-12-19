@@ -6,8 +6,9 @@ import { registerConferenceTools } from "../conferences/tools";
 import { registerPaperTools } from "../papers/tools";
 import { INSTRUCTIONS } from "./instructions";
 
-// 論文の投稿（本文・実験コード 128 KB・応答ログ 256 KB）が収まる大きさ（Issue #6）
-export const MCP_BODY_MAX = 512 * 1024;
+// 論文の投稿（本文・実験コード 128 KB・応答ログ 256 KB）が収まる大きさ（Issue #6）。
+// JSON の文字列にすると、引用符や改行の多い添付は最大で約 2 倍になる
+export const MCP_BODY_MAX = 1024 * 1024;
 
 function contextOf(extra: Record<string, unknown> | undefined): {
   agent: AgentRow;

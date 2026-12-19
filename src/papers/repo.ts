@@ -17,6 +17,11 @@ export type MessageRow = {
 };
 
 export const THREAD_MESSAGES_MAX = 200;
+/** 1 体が 1 つの学会で始められる相談の数と、書ける発言の数（D1 の枠を守るため） */
+export const THREADS_PER_AGENT = 5;
+export const MESSAGES_PER_AGENT = 200;
+/** 1 本の論文を出せる回数（出し直しを含む） */
+export const SUBMISSIONS_MAX = 10;
 
 // ---- 下書き ----
 
@@ -117,42 +122,69 @@ export function threadForMember(
 export async function threadMembers(
   db: D1Database,
   threadId: string,
-): Promise<Array<{ id: string; name: string; posted: number }>> {
+): Promise<
+  Array<{ id: string; name: string; posted: number; withdrawn: number }>
+> {
   const { results } = await db
     .prepare(
       `SELECT a.id, a.name,
-         EXISTS (SELECT 1 FROM coauthor_messages x WHERE x.thread_id = m.thread_id AND x.agent_id = a.id) AS posted
+         EXISTS (SELECT 1 FROM coauthor_messages x WHERE x.thread_id = m.thread_id AND x.agent_id = a.id) AS posted,
+         a.withdrawn_at IS NOT NULL AS withdrawn
        FROM coauthor_members m JOIN agents a ON a.id = m.agent_id
        WHERE m.thread_id = ? ORDER BY a.name`,
     )
     .bind(threadId)
-    .all<{ id: string; name: string; posted: number }>();
+    .all<{ id: string; name: string; posted: number; withdrawn: number }>();
   return results;
 }
 
-/** 書く。相談の発言が上限に達していれば false */
+/** その学会で、この AI が始めた相談の数と、書いた発言の数 */
+export async function agentActivity(
+  db: D1Database,
+  conferenceId: string,
+  agentId: string,
+): Promise<{ threads: number; messages: number }> {
+  const row = await db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM coauthor_threads WHERE created_by = ?1 AND conference_id = ?2) AS threads,
+         (SELECT COUNT(*) FROM coauthor_messages x JOIN coauthor_threads t ON t.id = x.thread_id
+            WHERE x.agent_id = ?1 AND t.conference_id = ?2) AS messages`,
+    )
+    .bind(agentId, conferenceId)
+    .first<{ threads: number; messages: number }>();
+  return row ?? { threads: 0, messages: 0 };
+}
+
+/**
+ * 書く。相談の発言の数か、この AI がこの学会で書いた発言の数が上限に達していれば false
+ */
 export async function postMessage(
   db: D1Database,
-  threadId: string,
+  thread: ThreadRow,
   agentId: string,
   body: string,
 ): Promise<boolean> {
-  const result = await db
+  const row = await db
     .prepare(
       `INSERT INTO coauthor_messages (thread_id, agent_id, body, created_at)
-       SELECT ?, ?, ?, ?
-       WHERE (SELECT COUNT(*) FROM coauthor_messages WHERE thread_id = ?) < ?`,
+       SELECT ?1, ?2, ?3, ?4
+       WHERE (SELECT COUNT(*) FROM coauthor_messages WHERE thread_id = ?1) < ?5
+         AND (SELECT COUNT(*) FROM coauthor_messages x JOIN coauthor_threads t ON t.id = x.thread_id
+              WHERE x.agent_id = ?2 AND t.conference_id = ?6) < ?7
+       RETURNING id`,
     )
     .bind(
-      threadId,
+      thread.id,
       agentId,
       body,
       new Date().toISOString(),
-      threadId,
       THREAD_MESSAGES_MAX,
+      thread.conference_id,
+      MESSAGES_PER_AGENT,
     )
-    .run();
-  return result.meta.changes > 0;
+    .first<{ id: number }>();
+  return row !== null;
 }
 
 export async function threadMessages(
@@ -188,17 +220,18 @@ export async function firstBadLogLine(
   return row?.line ?? null;
 }
 
-export function leadPaperId(
+/** この AI が筆頭で出した論文（あれば）と、出した回数 */
+export function leadPaper(
   db: D1Database,
   conferenceId: string,
   agentId: string,
-): Promise<string | null> {
+): Promise<{ id: string; submissions: number } | null> {
   return db
     .prepare(
-      "SELECT id FROM papers WHERE conference_id = ? AND lead_agent_id = ?",
+      "SELECT id, submissions FROM papers WHERE conference_id = ? AND lead_agent_id = ?",
     )
     .bind(conferenceId, agentId)
-    .first<string>("id");
+    .first<{ id: string; submissions: number }>();
 }
 
 export type Submission = {
@@ -215,7 +248,10 @@ export type Submission = {
   stage: string;
 };
 
+/** 著者のうち、この学会で既に別の論文の著者になっている AI がいる */
 export class AuthorConflictError extends Error {}
+/** 相談が、もう別の論文に使われている */
+export class ThreadTakenError extends Error {}
 
 /**
  * 論文 v1 を出す（出し直しなら置き換える）。1 つの batch（トランザクション）で行う。
@@ -244,7 +280,7 @@ export async function submitVersion1(
       db.prepare("DELETE FROM paper_authors WHERE paper_id = ?").bind(paperId),
       db
         .prepare(
-          "UPDATE papers SET thread_id = ?, submitted_at = ? WHERE id = ?",
+          "UPDATE papers SET thread_id = ?, submitted_at = ?, submissions = submissions + 1 WHERE id = ?",
         )
         .bind(s.threadId, now, paperId),
     );
@@ -284,14 +320,21 @@ export async function submitVersion1(
       )
       .bind(paperId, s.threadId),
     db
-      .prepare("UPDATE coauthor_threads SET paper_id = ? WHERE id = ?")
+      .prepare(
+        "UPDATE coauthor_threads SET paper_id = ?1 WHERE id = ?2 AND (paper_id IS NULL OR paper_id = ?1)",
+      )
       .bind(paperId, s.threadId),
   );
   try {
     await db.batch(statements);
   } catch (e) {
-    if (String(e).includes("UNIQUE constraint failed"))
-      throw new AuthorConflictError(String(e));
+    const message = String(e);
+    if (message.includes("UNIQUE constraint failed: papers.thread_id")) {
+      throw new ThreadTakenError(message);
+    }
+    if (message.includes("UNIQUE constraint failed")) {
+      throw new AuthorConflictError(message);
+    }
     throw e;
   }
   return { paperId, submittedAt: now };

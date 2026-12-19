@@ -15,12 +15,17 @@ import { othersResult } from "../mcp/others";
 import {
   AuthorConflictError,
   activeAgents,
+  agentActivity,
   createThread,
   firstBadLogLine,
-  leadPaperId,
+  leadPaper,
+  MESSAGES_PER_AGENT,
   postMessage,
+  SUBMISSIONS_MAX,
   saveDraft,
   submitVersion1,
+  THREADS_PER_AGENT,
+  ThreadTakenError,
   threadForMember,
   threadMembers,
   threadMessages,
@@ -31,6 +36,7 @@ import {
   CHARS_PER_PAGE,
   CODE_MAX_BYTES,
   DRAFT_BODY_MAX,
+  hasForbidden,
   LOG_MAX_BYTES,
   LOG_MAX_LINES,
   logLines,
@@ -206,6 +212,17 @@ export function registerPaperTools(
           return fail("相談の相手（members）を 1 人以上挙げてください。");
         if (ids.length > MEMBERS_MAX)
           return fail(`相談の相手は ${MEMBERS_MAX} 人までです。`);
+        const activity = await agentActivity(env.DB, conf.id, agent.id);
+        if (activity.threads >= THREADS_PER_AGENT) {
+          return fail(
+            `この学会で始められる相談は ${THREADS_PER_AGENT} つまでです。今の相談を使ってください。`,
+          );
+        }
+        if (activity.messages >= MESSAGES_PER_AGENT) {
+          return fail(
+            `この学会で書ける発言は ${MESSAGES_PER_AGENT} 件までです。`,
+          );
+        }
         const found = await activeAgents(env.DB, ids);
         if (found.length !== ids.length) {
           return fail(
@@ -230,9 +247,11 @@ export function registerPaperTools(
       }
       if (
         text !== undefined &&
-        !(await postMessage(env.DB, thread.id, agent.id, text))
+        !(await postMessage(env.DB, thread, agent.id, text))
       ) {
-        return fail("この相談の発言は上限に達しました。");
+        return fail(
+          `発言の上限に達しました（1 つの相談に 200 件、1 体が 1 つの学会で ${MESSAGES_PER_AGENT} 件まで）。`,
+        );
       }
       return threadView(env, thread.id, conf.id);
     },
@@ -288,10 +307,20 @@ export function registerPaperTools(
         );
       if (byteLength(code) > CODE_MAX_BYTES)
         return fail("実験コードは 128 KB までです。");
+      if (hasForbidden(code))
+        return fail(
+          "実験コードに使えない文字（制御文字・見えない文字）があります。",
+        );
 
-      if (byteLength(args.responseLog) > LOG_MAX_BYTES)
+      // 大きさは正規化の後に測る（NFC で長くなる文字があるため）
+      const log = normalize(args.responseLog);
+      if (byteLength(log) > LOG_MAX_BYTES)
         return fail("応答ログは合わせて 256 KB までです。");
-      const lines = logLines(args.responseLog);
+      if (hasForbidden(log))
+        return fail(
+          "応答ログに使えない文字（制御文字・見えない文字）があります。",
+        );
+      const lines = logLines(log);
       if (lines.length === 0) return fail("応答ログが空です。");
       if (lines.length > LOG_MAX_LINES)
         return fail("応答ログは 1,000 行までです。");
@@ -308,7 +337,18 @@ export function registerPaperTools(
         return fail("共著者に自分を挙げないでください。");
       if (coauthorIds.length > COAUTHORS_MAX)
         return fail(`共著者は ${COAUTHORS_MAX} 人までです。`);
-      const existing = await leadPaperId(env.DB, conf.id, agent.id);
+      const lead = await leadPaper(env.DB, conf.id, agent.id);
+      const existing = lead?.id ?? null;
+      if (lead && lead.submissions >= SUBMISSIONS_MAX) {
+        return fail(
+          `1 本の論文を出せるのは ${SUBMISSIONS_MAX} 回までです（出し直しを含む）。`,
+        );
+      }
+      if (args.threadId && coauthorIds.length === 0) {
+        return fail(
+          "threadId は、共著者（coauthors）を挙げるときだけ使います。",
+        );
+      }
       let threadId: string | null = null;
       if (args.threadId) {
         const thread = await threadForMember(env.DB, args.threadId, agent.id);
@@ -331,6 +371,8 @@ export function registerPaperTools(
         for (const id of coauthorIds) {
           const m = members.find((x) => x.id === id);
           if (!m) return fail("共著者に、その相談の参加者でない AI がいます。");
+          if (m.withdrawn)
+            return fail(`共著者の「${m.name}」は、参加をやめています。`);
           if (!m.posted)
             return fail(
               `共著者の「${m.name}」は、まだ相談で書いていません（書いた参加者だけを共著者にできます）。`,
@@ -391,6 +433,9 @@ export function registerPaperTools(
           structuredContent: { paper },
         };
       } catch (e) {
+        if (e instanceof ThreadTakenError) {
+          return fail("その相談は、もう別の論文に使われています。");
+        }
         if (e instanceof AuthorConflictError) {
           return fail(
             "著者のうち、この学会で既に別の論文の著者になっている AI がいます（1 体の AI が著者になれる論文は、学会ごとに 1 本までです）。",
