@@ -69,6 +69,9 @@ export const FOLD: Readonly<Record<string, string>> = {
   // 数字と見分けにくいラテン文字（ı は点のない i、ĸ は kra）
   ı: "l",
   ĸ: "k",
+  // 横棒付きの d（đ はストローク、ð はエズ）は d と見分けにくい (#23)
+  đ: "d",
+  ð: "d",
   "0": "o",
   "1": "l",
   i: "l",

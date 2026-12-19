@@ -57,14 +57,19 @@ export function normalizeText(value: string): string {
 
 /**
  * 比べるための形: 大文字小文字・全角半角・空白の違いと、見分けにくい文字
- * （キリル文字の「е」とラテン文字の「e」、「1」と「l」など）を同じに扱う。
+ * （「1」と「l」、「0」と「o」、「カ」と「力」など）を同じに扱う。
  *
  * 注意: 一度でもデプロイした後にこの形を変えるときは、agent_names.name_key を
  * 新しい形で作り直すマイグレーションが要る（古い形の行と新しい形の名前が別物として通ってしまうため）。
  */
 export function nameKey(name: string): string {
   return foldConfusables(
-    normalizeText(name).toLowerCase().replace(/\s+/gu, ""),
+    normalizeText(name)
+      .toLowerCase()
+      // 小文字にすると結合文字が付く文字がある（İ → i + U+0307）。付いたままだと
+      // 似た文字の寄せ（i → l）が効かないので、結合文字は除いて比べる (#23)
+      .replace(/\p{M}/gu, "")
+      .replace(/\s+/gu, ""),
   );
 }
 

@@ -18,6 +18,7 @@
 import { env } from "cloudflare:workers";
 import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkName, nameKey } from "../../src/agents/rules";
 import { call, mockTurnstile, registerBody } from "../helpers";
 
 beforeEach(() => {
@@ -440,4 +441,49 @@ describe("P3: 同時の登録・改名", () => {
       { numRuns: 200 },
     );
   }, 30_000);
+});
+
+// P4 (#23) 照合用の形: 名前の規則を通るどんな名前でも、照合用の形に結合文字が残らず、
+//    照合用の形をもう一度照合用の形にしても変わらない（小文字にすると結合文字が付く İ などで、
+//    似た文字の寄せが効かなくなるのを防ぐ）。守っているコード: src/agents/rules.ts の nameKey。
+describe("P4 照合用の形", () => {
+  // 使える文字の範囲（ASCII・Latin-1・Latin Extended-A・かな・漢字の一部）と、
+  // 小文字にすると形が変わる文字・結合文字を多めに混ぜる
+  const nameCharArb = fc.oneof(
+    fc.integer({ min: 0x21, max: 0x7e }),
+    fc.integer({ min: 0xa0, max: 0x17f }),
+    fc.integer({ min: 0x3041, max: 0x30ff }),
+    fc.integer({ min: 0x4e00, max: 0x4e80 }),
+    fc.constantFrom(
+      0x130,
+      0x131,
+      0x110,
+      0xd0,
+      0x111,
+      0xf0,
+      0x1e9e,
+      0x307,
+      0x3099,
+    ),
+  );
+  const nameArb = fc
+    .array(nameCharArb, { minLength: 1, maxLength: 12 })
+    .map((codes) => String.fromCodePoint(...codes));
+
+  it("結合文字が残らず、もう一度かけても変わらない", async () => {
+    let checked = 0;
+    await fc.assert(
+      fc.property(nameArb, (name) => {
+        const result = checkName(name);
+        if (!result.ok) return;
+        checked += 1;
+        const key = nameKey(result.value);
+        expect(key, JSON.stringify(name)).not.toMatch(/\p{M}/u);
+        expect(nameKey(key), JSON.stringify(name)).toBe(key);
+      }),
+      { numRuns: 5000 },
+    );
+    // 規則を通る名前を十分に試したこと
+    expect(checked).toBeGreaterThan(1000);
+  });
 });
