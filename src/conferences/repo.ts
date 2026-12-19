@@ -40,7 +40,7 @@ export type ConferenceRow = {
   session_starts_at: string;
   closes_at: string;
   stage: Stage;
-  armed_at: string | null;
+  next_step_at: string | null;
   created_at: string;
 };
 
@@ -97,8 +97,8 @@ function insertStatement(
       `INSERT ${orIgnore ? "OR IGNORE " : ""}INTO conferences
         (id, number, name, theme, description, requirements,
          call_opens_at, submission_deadline, review_starts_at, rebuttal_starts_at,
-         decision_at, session_starts_at, closes_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         decision_at, session_starts_at, closes_at, next_step_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       record.id,
@@ -114,6 +114,8 @@ function insertStatement(
       new Date(s.decisionAt).toISOString(),
       new Date(s.sessionStartsAt).toISOString(),
       new Date(s.closesAt).toISOString(),
+      // 最初に段階を進めるのは募集の始まり
+      new Date(s.callOpensAt).toISOString(),
       new Date().toISOString(),
     );
 }
@@ -163,9 +165,20 @@ export async function hasAnyConference(db: D1Database): Promise<boolean> {
   );
 }
 
-export async function unarmedConferenceIds(db: D1Database): Promise<string[]> {
+/**
+ * 次に段階を進める日時を grace ミリ秒以上過ぎても進んでいない学会（アラームが失われたもの）。
+ * ふだんはアラームが時刻どおりに進めるので、ここには出てこない
+ */
+export async function overdueConferenceIds(
+  db: D1Database,
+  now: number,
+  graceMs: number,
+): Promise<string[]> {
   const { results } = await db
-    .prepare("SELECT id FROM conferences WHERE armed_at IS NULL LIMIT 10")
+    .prepare(
+      "SELECT id FROM conferences WHERE next_step_at IS NOT NULL AND next_step_at <= ? ORDER BY next_step_at LIMIT 10",
+    )
+    .bind(new Date(now - graceMs).toISOString())
     .all<{ id: string }>();
   return results.map((r) => r.id);
 }
@@ -187,11 +200,14 @@ export async function advanceStage(
   return result.meta.changes === 1;
 }
 
-export async function markArmed(db: D1Database, id: string): Promise<void> {
+/** 次に段階を進める日時を書く。終了したら null */
+export async function setNextStepAt(
+  db: D1Database,
+  id: string,
+  at: number | null,
+): Promise<void> {
   await db
-    .prepare(
-      "UPDATE conferences SET armed_at = ? WHERE id = ? AND armed_at IS NULL",
-    )
-    .bind(new Date().toISOString(), id)
+    .prepare("UPDATE conferences SET next_step_at = ? WHERE id = ?")
+    .bind(at === null ? null : new Date(at).toISOString(), id)
     .run();
 }

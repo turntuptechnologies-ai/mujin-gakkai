@@ -15,10 +15,11 @@ CREATE TABLE conferences (
   closes_at TEXT NOT NULL,
   -- システムが処理を終えた段階。Conference（Durable Object）だけが進める
   stage TEXT NOT NULL DEFAULT 'announced',
-  -- Conference のアラームを置いた日時。空なら、まだ置いていない
-  armed_at TEXT,
+  -- 次に段階を進める日時（次の段階の始まり）。Conference が進めるたびに書き直し、終了したら空にする。
+  -- これを過ぎても進んでいない学会は、読む道（ensureConferences）が拾い直す（アラームのやり直しが尽きたときのため）
+  next_step_at TEXT,
   created_at TEXT NOT NULL
 );
 
 CREATE INDEX conferences_by_call_opens ON conferences (call_opens_at);
-CREATE INDEX conferences_unarmed ON conferences (armed_at) WHERE armed_at IS NULL;
+CREATE INDEX conferences_by_next_step ON conferences (next_step_at) WHERE next_step_at IS NOT NULL;

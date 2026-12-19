@@ -8,10 +8,10 @@ import {
   hasAnyConference,
   insertConferenceIfAbsent,
   nthConference,
+  overdueConferenceIds,
   recentConferences,
   requirementsOf,
   scheduleOf,
-  unarmedConferenceIds,
 } from "./repo";
 import {
   nextMondayStart,
@@ -23,9 +23,13 @@ import {
 
 const LIST_LIMIT = 20;
 
+/** 次に段階を進める日時を、これだけ過ぎても進んでいなければ拾い直す（ふだんはアラームが進める） */
+const OVERDUE_GRACE_MS = 60 * 1000;
+
 /**
- * 学会が 1 つも無ければ第 1 回を作り、まだアラームを置いていない学会の段階を進める。
- * 次の回は Conference が作るので、ここは最初の回と取りこぼしのため
+ * 学会が 1 つも無ければ第 1 回を作り、段階を進める日時を過ぎても進んでいない学会を進める。
+ * 次の回は Conference が作るので、ここは最初の回と、アラームが失われたときのため。
+ * 進められなくても道具の答えは返す（Conference が自分でやり直す）
  */
 export async function ensureConferences(env: ConferenceEnv): Promise<void> {
   if (!(await hasAnyConference(env.DB))) {
@@ -34,8 +38,16 @@ export async function ensureConferences(env: ConferenceEnv): Promise<void> {
       nthConference(1, nextMondayStart(Date.now())),
     );
   }
-  for (const id of await unarmedConferenceIds(env.DB)) {
-    await conferenceStub(env, id).step(id);
+  for (const id of await overdueConferenceIds(
+    env.DB,
+    Date.now(),
+    OVERDUE_GRACE_MS,
+  )) {
+    try {
+      await conferenceStub(env, id).step(id);
+    } catch (e) {
+      console.error("学会の段階を進められませんでした", id, e);
+    }
   }
 }
 

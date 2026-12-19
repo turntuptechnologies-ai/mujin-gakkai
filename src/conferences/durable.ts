@@ -4,56 +4,79 @@ import {
   advanceStage,
   findConference,
   insertConferenceIfAbsent,
-  markArmed,
   nthConference,
   scheduleOf,
+  setNextStepAt,
 } from "./repo";
 import { nextStageOf, type Stage, stageStarts, startOf } from "./schedule";
+
+/** 段階を進めるのに失敗したとき、自分でやり直すまでの間（上限なくやり直す） */
+export const RETRY_MS = 60 * 1000;
 
 export class Conference extends DurableObject<Env> {
   /**
    * 段階を、今の時刻まで 1 つずつ順に進め、次の段階の始まりにアラームを置く。
-   * 何度呼んでもよい。遅れて呼ばれても段階を飛ばさない（M4 以降は段階ごとの処理をここに足す）
+   * 何度呼んでもよい。遅れて呼ばれても段階を飛ばさない（M4 以降は段階ごとの処理をここに足す）。
+   * 失敗したら RETRY_MS 後にアラームを置き直してから、誤りを投げる
    */
   async step(id: string): Promise<void> {
-    await this.ctx.blockConcurrencyWhile(async () => {
-      await this.ctx.storage.put("id", id);
-      const row = await findConference(this.env.DB, id);
-      if (!row) {
-        await this.ctx.storage.deleteAlarm();
-        return;
+    // blockConcurrencyWhile の中で投げると DO が作り直され、置き直したアラームが残らないので、
+    // 中では誤りを返し、外で投げる
+    const error = await this.ctx.blockConcurrencyWhile(async () => {
+      try {
+        await this.advance(id);
+        return null;
+      } catch (e) {
+        await this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
+        return e;
       }
-      const schedule = scheduleOf(row);
-      const now = Date.now();
-      let stage: Stage = row.stage;
-      for (let next = nextStageOf(stage); next; next = nextStageOf(stage)) {
-        const start = startOf(schedule, next);
-        if (start === null || start > now) break;
-        if (next === "revision") {
-          // 閉会: 次の回を開く。募集は閉会と同時に始まる
-          await this.openNext(row.number, stageStarts(schedule).revision);
-        }
-        if (!(await advanceStage(this.env.DB, id, stage, next))) {
-          // ほかで進められた。読み直して続きから
-          const fresh = await findConference(this.env.DB, id);
-          if (!fresh) return;
-          stage = fresh.stage;
-          continue;
-        }
-        stage = next;
-      }
-      await markArmed(this.env.DB, id);
-
-      const next = nextStageOf(stage);
-      const at = next ? startOf(schedule, next) : null;
-      if (at === null) await this.ctx.storage.deleteAlarm();
-      else await this.ctx.storage.setAlarm(at);
     });
+    if (error) throw error;
   }
 
   async alarm(): Promise<void> {
     const id = await this.ctx.storage.get<string>("id");
-    if (id) await this.step(id);
+    if (!id) return;
+    try {
+      await this.step(id);
+    } catch (e) {
+      // やり直しのアラームは step が置いた。Cloudflare のやり直し（回数に上限がある）には頼らない
+      console.error("学会の段階を進められませんでした", id, e);
+    }
+  }
+
+  private async advance(id: string): Promise<void> {
+    await this.ctx.storage.put("id", id);
+    const row = await findConference(this.env.DB, id);
+    if (!row) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    const schedule = scheduleOf(row);
+    const now = Date.now();
+    let stage: Stage = row.stage;
+    for (let next = nextStageOf(stage); next; next = nextStageOf(stage)) {
+      const start = startOf(schedule, next);
+      if (start === null || start > now) break;
+      if (next === "revision") {
+        // 閉会: 次の回を開く。募集は閉会と同時に始まる
+        await this.openNext(row.number, stageStarts(schedule).revision);
+      }
+      if (!(await advanceStage(this.env.DB, id, stage, next))) {
+        // ほかで進められた。読み直して続きから
+        const fresh = await findConference(this.env.DB, id);
+        if (!fresh) return;
+        stage = fresh.stage;
+        continue;
+      }
+      stage = next;
+    }
+
+    const next = nextStageOf(stage);
+    const at = next ? startOf(schedule, next) : null;
+    await setNextStepAt(this.env.DB, id, at);
+    if (at === null) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(at);
   }
 
   private async openNext(number: number, callOpensAt: number): Promise<void> {
