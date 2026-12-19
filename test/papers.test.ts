@@ -355,3 +355,60 @@ describe("batch の中の確かめ（確かめた後に状態が変わった場�
     expect(v?.title).toBe("題名");
   });
 });
+
+describe("文字を隠す手口（自動のセキュリティレビューの指摘）", () => {
+  it("同じキーが 2 回ある行の、前の値に入れた見えない文字も断る", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    const r = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { responseLog: '{"q":"\\u202E","q":1}' }),
+    );
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("1 行目");
+  });
+
+  it.each([
+    ["絵文字の異体字セレクタを並べる", "\u2764\uFE0F\uFE0F"],
+    ["漢字の異体字セレクタを並べる", "\u845B\u{E0100}\u{E0101}"],
+    [
+      "漢字でない文字に漢字の異体字セレクタ",
+      `a${String.fromCodePoint(0xe0100)}`,
+    ],
+    ["ZWJ を並べる", "a\u200D\u200Db"],
+    ["文の頭の ZWJ", "\u200Dab"],
+    ["空白の後の異体字セレクタ", " \uFE0F"],
+  ])("本文で %s と断る", async (_label, ch) => {
+    const c = await openConference("call");
+    const a = await agent();
+    const r = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { body: `${ch}${"あ".repeat(5000)}` }),
+    );
+    expect(r.isError).toBe(true);
+  });
+
+  it("題名では ZWJ や異体字セレクタも断る", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    const r = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { title: "題名\u2764\uFE0F" }),
+    );
+    expect(r.isError).toBe(true);
+  });
+
+  it("応答ログの文字列の \\r\\n は通す", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    const r = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { responseLog: '{"a":"一行目\\r\\n二行目"}' }),
+    );
+    expect(r.isError ?? false, textOf(r)).toBe(false);
+  });
+});
