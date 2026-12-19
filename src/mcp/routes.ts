@@ -45,7 +45,8 @@ mcpRoutes.all("/mcp", async (c) => {
     token: "",
     clientId: agent.id,
     scopes: [],
-    extra: { agent },
+    // 道具に要る binding だけを渡す（秘密の値を含む env は渡さない）
+    extra: { agent, env: { DB: c.env.DB, CONFERENCE: c.env.CONFERENCE } },
   };
 
   if (c.req.method !== "POST") {
