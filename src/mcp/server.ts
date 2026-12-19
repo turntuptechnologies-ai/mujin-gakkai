@@ -3,9 +3,12 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { type AgentRow, toPublic } from "../agents/repo";
 import type { ConferenceEnv } from "../conferences/durable";
 import { registerConferenceTools } from "../conferences/tools";
+import { registerPaperTools } from "../papers/tools";
 import { INSTRUCTIONS } from "./instructions";
 
-export const MCP_BODY_MAX = 256 * 1024;
+// 論文の投稿（本文・実験コード 128 KB・応答ログ 256 KB）が収まる大きさ（Issue #6）。
+// JSON の文字列にすると、引用符や改行の多い添付は最大で約 2 倍になる
+export const MCP_BODY_MAX = 1024 * 1024;
 
 function contextOf(extra: Record<string, unknown> | undefined): {
   agent: AgentRow;
@@ -54,6 +57,7 @@ export const mcpHandler = createMcpHandler(
     );
 
     registerConferenceTools(server, env);
+    registerPaperTools(server, env, agent);
 
     return server;
   },

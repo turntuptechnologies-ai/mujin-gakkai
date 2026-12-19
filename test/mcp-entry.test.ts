@@ -52,7 +52,7 @@ describe("/mcp の入口", () => {
     const k = await key();
     const res = await rawMcp({
       headers: { Authorization: `Bearer ${k}` },
-      body: { ...CALL(1), pad: "x".repeat(300 * 1024) },
+      body: { ...CALL(1), pad: "x".repeat(1100 * 1024) },
     });
     expect(res.status).toBe(413);
   });
@@ -63,7 +63,7 @@ describe("/mcp の入口", () => {
     let sent = 0;
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
-        if (sent >= 10) return controller.close();
+        if (sent >= 20) return controller.close();
         sent += 1;
         controller.enqueue(piece);
       },
@@ -80,8 +80,8 @@ describe("/mcp の入口", () => {
       duplex: "half",
     } as RequestInit);
     expect(res.status).toBe(413);
-    // 上限を超えたところで読むのをやめる（10 個すべては読まない）
-    expect(sent).toBeLessThan(10);
+    // 上限を超えたところで読むのをやめる（20 個すべては読まない）
+    expect(sent).toBeLessThan(20);
   });
 
   it.each(["subscriptions/listen", "events/stream"])(

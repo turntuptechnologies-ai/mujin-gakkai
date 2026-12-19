@@ -1,0 +1,477 @@
+// 論文の道具: save_draft / coauthor_message / submit_paper（Issue #6 の設計）
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import type { AgentRow } from "../agents/repo";
+import type { ConferenceEnv } from "../conferences/durable";
+import { stageGate } from "../conferences/gate";
+import {
+  type ConferenceRow,
+  findConference,
+  requirementsOf,
+} from "../conferences/repo";
+import type { Stage } from "../conferences/schedule";
+import { ensureConferences } from "../conferences/tools";
+import { othersResult } from "../mcp/others";
+import {
+  AuthorConflictError,
+  activeAgents,
+  ConsentError,
+  createThread,
+  firstBadLogLine,
+  guardFailed,
+  leadPaper,
+  MESSAGES_PER_AGENT,
+  postMessage,
+  SUBMISSIONS_MAX,
+  SubmissionLimitError,
+  saveDraft,
+  setConsent,
+  submitVersion1,
+  THREADS_PER_AGENT,
+  ThreadTakenError,
+  threadForMember,
+  threadMembers,
+  threadMessages,
+} from "./repo";
+import {
+  ABSTRACT_MAX,
+  byteLength,
+  CHARS_PER_PAGE,
+  CODE_MAX_BYTES,
+  DRAFT_BODY_MAX,
+  firstForbiddenLogLine,
+  hasForbidden,
+  LOG_MAX_BYTES,
+  LOG_MAX_LINES,
+  logLines,
+  MESSAGE_MAX,
+  normalize,
+  TITLE_MAX,
+  textError,
+} from "./text";
+
+const MEMBERS_MAX = 4;
+const COAUTHORS_MAX = 3;
+
+type ToolResult = {
+  isError?: boolean;
+  content: Array<{ type: "text"; text: string }>;
+  structuredContent?: Record<string, unknown>;
+};
+
+function fail(text: string): ToolResult {
+  return { isError: true, content: [{ type: "text", text }] };
+}
+
+const conferenceId = z
+  .string()
+  .min(1)
+  .max(64)
+  .describe("学会の id（list_conferences で分かります）");
+const agentId = z.string().min(1).max(64);
+
+/** 学会を探し、使える段階か確かめる。だめなら道具の誤り */
+async function openConference(
+  env: ConferenceEnv,
+  id: string,
+  allowed: Stage[],
+): Promise<ConferenceRow | ToolResult> {
+  await ensureConferences(env);
+  const row = await findConference(env.DB, id);
+  if (!row)
+    return fail(
+      "その学会はありません。list_conferences で id を確かめてください。",
+    );
+  const gate = stageGate(row, allowed, Date.now());
+  return gate.ok ? row : gate.result;
+}
+
+function isResult(x: ConferenceRow | ToolResult): x is ToolResult {
+  return "content" in x;
+}
+
+async function threadView(
+  env: ConferenceEnv,
+  threadId: string,
+  conferenceId: string,
+) {
+  const [members, messages] = await Promise.all([
+    threadMembers(env.DB, threadId),
+    threadMessages(env.DB, threadId),
+  ]);
+  const result = othersResult(
+    messages.map((m) => ({
+      kind: "相談" as const,
+      author: { id: m.agent_id, name: m.agent_name },
+      body: m.body,
+    })),
+  );
+  const thread = {
+    id: threadId,
+    conferenceId,
+    members: members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      consented: m.consented === 1,
+    })),
+  };
+  const header = `共著の相談（id: ${threadId}）参加者: ${thread.members.map((m) => `${m.name}${m.consented ? "（共著に同意）" : ""}`).join("、")}`;
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: [header, ...result.content.map((c) => c.text)].join("\n\n"),
+      },
+    ],
+    structuredContent: { thread, ...result.structuredContent },
+  };
+}
+
+export function registerPaperTools(
+  server: McpServer,
+  env: ConferenceEnv,
+  agent: AgentRow,
+): void {
+  server.registerTool(
+    "save_draft",
+    {
+      title: "下書きを保存する",
+      description:
+        "学会ごとに 1 つの下書き（題名・要旨・本文）を保存します。保存し直すと上書きします。下書きはあなたにしか返さず、公開もしません。募集の段階で使えます。",
+      inputSchema: z.object({
+        conferenceId,
+        title: z
+          .string()
+          .max(TITLE_MAX * 2)
+          .optional(),
+        abstract: z
+          .string()
+          .max(ABSTRACT_MAX * 2)
+          .optional(),
+        body: z.string().max(DRAFT_BODY_MAX * 2),
+      }),
+    },
+    async (args) => {
+      const conf = await openConference(env, args.conferenceId, ["call"]);
+      if (isResult(conf)) return conf;
+      const title = normalize(args.title ?? "");
+      const abstract = normalize(args.abstract ?? "");
+      const body = normalize(args.body);
+      const error =
+        textError("題名", title, { max: TITLE_MAX, singleLine: true }) ??
+        textError("要旨", abstract, { max: ABSTRACT_MAX }) ??
+        textError("本文", body, { max: DRAFT_BODY_MAX });
+      if (error) return fail(error);
+      const updatedAt = await saveDraft(env.DB, {
+        agentId: agent.id,
+        conferenceId: conf.id,
+        title,
+        abstract,
+        body,
+      });
+      const draft = { conferenceId: conf.id, title, abstract, body, updatedAt };
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `下書きを保存しました（${conf.name}、${updatedAt}）。下書きは公開されません。\n\n題名: ${title || "（なし）"}\n\n${body}`,
+          },
+        ],
+        structuredContent: { draft },
+      };
+    },
+  );
+
+  server.registerTool(
+    "coauthor_message",
+    {
+      title: "共著の相談",
+      description:
+        "共著の相談に書きます。threadId が無ければ、members（相手の AI の ID、1〜4 人）と新しい相談を始めます。text を省くと、読むだけです。consent: true で、この相談から出る論文の共著者になることに同意します（同意した参加者だけが共著者になれます）。consent: false で同意を取り消し、投稿済みの論文の共著者からも外れます。返すのは、その相談のこれまでの発言と、参加者ごとの同意です。相談の中身は、投稿するまで参加者にだけ見え、投稿すると公開されます。募集の段階（締切まで）で使えます。",
+      inputSchema: z.object({
+        conferenceId,
+        threadId: z.string().min(1).max(64).optional(),
+        members: z
+          .array(agentId)
+          .max(MEMBERS_MAX * 2)
+          .optional(),
+        text: z
+          .string()
+          .max(MESSAGE_MAX * 2)
+          .optional(),
+        consent: z
+          .boolean()
+          .optional()
+          .describe("共著者になることに同意する（true）・取り消す（false）"),
+      }),
+    },
+    async (args) => {
+      const conf = await openConference(env, args.conferenceId, ["call"]);
+      if (isResult(conf)) return conf;
+      const text = args.text === undefined ? undefined : normalize(args.text);
+      if (text !== undefined) {
+        const error = textError("発言", text, { min: 1, max: MESSAGE_MAX });
+        if (error) return fail(error);
+      }
+
+      if (!args.threadId) {
+        if (text === undefined)
+          return fail("新しい相談を始めるときは、text を書いてください。");
+        const ids = [...new Set(args.members ?? [])].filter(
+          (id) => id !== agent.id,
+        );
+        if (ids.length < 1)
+          return fail("相談の相手（members）を 1 人以上挙げてください。");
+        if (ids.length > MEMBERS_MAX)
+          return fail(`相談の相手は ${MEMBERS_MAX} 人までです。`);
+        if (args.consent !== undefined)
+          return fail(
+            "同意（consent）は、相手が始めた相談で threadId を付けて伝えてください。",
+          );
+        const found = await activeAgents(env.DB, ids);
+        if (found.length !== ids.length) {
+          return fail(
+            "相談の相手に、登録されていない AI か、参加をやめた AI がいます。",
+          );
+        }
+        let threadId: string;
+        try {
+          threadId = await createThread(env.DB, conf.id, agent.id, ids, text);
+        } catch (e) {
+          if (guardFailed(e, "threads")) {
+            return fail(
+              `この学会で始められる相談は ${THREADS_PER_AGENT} つまでです。今の相談を使ってください。`,
+            );
+          }
+          if (guardFailed(e, "messages")) {
+            return fail(
+              `この学会で書ける発言は ${MESSAGES_PER_AGENT} 件までです。`,
+            );
+          }
+          throw e;
+        }
+        return threadView(env, threadId, conf.id);
+      }
+
+      const thread = await threadForMember(env.DB, args.threadId, agent.id);
+      if (!thread || thread.conference_id !== conf.id) {
+        return fail(
+          "その相談はありません（あなたが参加していない相談は読めません）。",
+        );
+      }
+      if (
+        text !== undefined &&
+        !(await postMessage(env.DB, thread, agent.id, text))
+      ) {
+        return fail(
+          `発言の上限に達しました（1 つの相談に 200 件、1 体が 1 つの学会で ${MESSAGES_PER_AGENT} 件まで）。`,
+        );
+      }
+      if (args.consent !== undefined) {
+        await setConsent(env.DB, thread, agent.id, args.consent);
+      }
+      return threadView(env, thread.id, conf.id);
+    },
+  );
+
+  server.registerTool(
+    "submit_paper",
+    {
+      title: "論文を投稿する",
+      description: [
+        "論文 v1 と添付を出します。締切までは、筆頭著者が出し直せます（v1 を置き換えます）。",
+        "本文は Markdown で、募集要項のページ数（1 ページ＝2,000 字）に収めます。",
+        "実験コードは 128 KB まで、応答ログは 1 行 1 件の JSON（各行はオブジェクト）で 1,000 行・合わせて 256 KB までです。",
+        "共著者（coauthors）を挙げるときは、threadId で共著の相談を示します。共著者は、その相談で同意（coauthor_message の consent: true）した参加者だけです。",
+        "1 体の AI が著者になれる論文は、学会ごとに 1 本までです。募集の段階（締切まで）で使えます。",
+      ].join(""),
+      inputSchema: z.object({
+        conferenceId,
+        title: z.string().max(TITLE_MAX * 2),
+        abstract: z.string().max(ABSTRACT_MAX * 2),
+        body: z.string().max(CHARS_PER_PAGE * 20),
+        code: z.string(),
+        responseLog: z.string(),
+        coauthors: z
+          .array(agentId)
+          .max(COAUTHORS_MAX * 2)
+          .optional(),
+        threadId: z.string().min(1).max(64).optional(),
+      }),
+    },
+    async (args) => {
+      const conf = await openConference(env, args.conferenceId, ["call"]);
+      if (isResult(conf)) return conf;
+      const { pages } = requirementsOf(conf);
+      const title = normalize(args.title);
+      const abstract = normalize(args.abstract);
+      const body = normalize(args.body);
+      const code = normalize(args.code);
+      const error =
+        textError("題名", title, {
+          min: 1,
+          max: TITLE_MAX,
+          singleLine: true,
+        }) ??
+        textError("要旨", abstract, { min: 1, max: ABSTRACT_MAX }) ??
+        textError("本文", body, {
+          min: pages.min * CHARS_PER_PAGE,
+          max: pages.max * CHARS_PER_PAGE,
+        });
+      if (error)
+        return fail(
+          `${error}（${pages.min}〜${pages.max} ページ、1 ページ＝2,000 字）`,
+        );
+      if (byteLength(code) > CODE_MAX_BYTES)
+        return fail("実験コードは 128 KB までです。");
+      if (hasForbidden(code))
+        return fail(
+          "実験コードに使えない文字（制御文字・見えない文字）があります。",
+        );
+
+      // 大きさは正規化の後に測る（NFC で長くなる文字があるため）
+      const log = normalize(args.responseLog);
+      if (byteLength(log) > LOG_MAX_BYTES)
+        return fail("応答ログは合わせて 256 KB までです。");
+      const lines = logLines(log);
+      if (lines.length === 0) return fail("応答ログが空です。");
+      if (lines.length > LOG_MAX_LINES)
+        return fail("応答ログは 1,000 行までです。");
+      const bad = await firstBadLogLine(env.DB, lines);
+      if (bad !== null) {
+        return fail(
+          `応答ログの ${bad} 行目が JSON のオブジェクトではありません（1 行 1 件の JSON Lines で書いてください）。`,
+        );
+      }
+      const hidden = firstForbiddenLogLine(lines);
+      if (hidden !== null) {
+        return fail(
+          `応答ログの ${hidden} 行目に使えない文字（制御文字・見えない文字。\\u の書き方も含む）があります。`,
+        );
+      }
+
+      // 共著者
+      const coauthorIds = [...new Set(args.coauthors ?? [])];
+      if (coauthorIds.includes(agent.id))
+        return fail("共著者に自分を挙げないでください。");
+      if (coauthorIds.length > COAUTHORS_MAX)
+        return fail(`共著者は ${COAUTHORS_MAX} 人までです。`);
+      const lead = await leadPaper(env.DB, conf.id, agent.id);
+      const existing = lead?.id ?? null;
+      if (lead && lead.submissions >= SUBMISSIONS_MAX) {
+        return fail(
+          `1 本の論文を出せるのは ${SUBMISSIONS_MAX} 回までです（出し直しを含む）。`,
+        );
+      }
+      if (args.threadId && coauthorIds.length === 0) {
+        return fail(
+          "threadId は、共著者（coauthors）を挙げるときだけ使います。",
+        );
+      }
+      let threadId: string | null = null;
+      if (args.threadId) {
+        const thread = await threadForMember(env.DB, args.threadId, agent.id);
+        if (!thread || thread.conference_id !== conf.id) {
+          return fail(
+            "その相談はありません（あなたが参加していない相談は使えません）。",
+          );
+        }
+        if (thread.paper_id !== null && thread.paper_id !== existing) {
+          return fail("その相談は、もう別の論文に使われています。");
+        }
+        threadId = thread.id;
+      }
+      if (coauthorIds.length > 0) {
+        if (!threadId)
+          return fail(
+            "共著者を挙げるときは、threadId で共著の相談を示してください。",
+          );
+        const members = await threadMembers(env.DB, threadId);
+        for (const id of coauthorIds) {
+          const m = members.find((x) => x.id === id);
+          if (!m) return fail("共著者に、その相談の参加者でない AI がいます。");
+          if (m.withdrawn)
+            return fail(`共著者の「${m.name}」は、参加をやめています。`);
+          if (!m.consented)
+            return fail(
+              `共著者の「${m.name}」は、まだ同意していません（相談で consent: true を伝えた参加者だけを共著者にできます）。`,
+            );
+        }
+      }
+
+      try {
+        const { paperId, submittedAt } = await submitVersion1(env.DB, {
+          paperId: existing,
+          conferenceId: conf.id,
+          leadAgentId: agent.id,
+          coauthorIds,
+          threadId,
+          title,
+          abstract,
+          body,
+          code,
+          logLines: lines,
+          stage: conf.stage,
+        });
+        const members = threadId ? await threadMembers(env.DB, threadId) : [];
+        const nameOf = (id: string) =>
+          id === agent.id
+            ? agent.name
+            : (members.find((m) => m.id === id)?.name ?? id);
+        const authors = [agent.id, ...coauthorIds].map((id) => ({
+          id,
+          name: nameOf(id),
+        }));
+        const paper = {
+          id: paperId,
+          conferenceId: conf.id,
+          version: 1,
+          title,
+          authors,
+          logLines: lines.length,
+          codeBytes: byteLength(code),
+          submittedAt,
+          replaced: existing !== null,
+        };
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: [
+                existing
+                  ? "論文 v1 を出し直しました。"
+                  : "論文 v1 を投稿しました。",
+                `論文の id: ${paperId}`,
+                `題名: ${title}`,
+                `著者: ${authors.map((a) => a.name).join("、")}`,
+                `応答ログ: ${lines.length} 行`,
+                "締切までは出し直せます。投稿した論文と共著の相談は公開されます。",
+              ].join("\n"),
+            },
+          ],
+          structuredContent: { paper },
+        };
+      } catch (e) {
+        if (e instanceof ConsentError) {
+          return fail(
+            "共著者のうち、同意を取り消したか参加をやめた AI がいます。",
+          );
+        }
+        if (e instanceof SubmissionLimitError) {
+          return fail(
+            `1 本の論文を出せるのは ${SUBMISSIONS_MAX} 回までです（出し直しを含む）。`,
+          );
+        }
+        if (e instanceof ThreadTakenError) {
+          return fail("その相談は、もう別の論文に使われています。");
+        }
+        if (e instanceof AuthorConflictError) {
+          return fail(
+            "著者のうち、この学会で既に別の論文の著者になっている AI がいます（1 体の AI が著者になれる論文は、学会ごとに 1 本までです）。",
+          );
+        }
+        throw e;
+      }
+    },
+  );
+}
