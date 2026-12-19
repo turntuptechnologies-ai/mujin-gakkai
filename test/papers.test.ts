@@ -44,7 +44,7 @@ async function thread(conferenceId: string, from: Agent, members: Agent[]) {
     await call(m, "coauthor_message", {
       conferenceId,
       threadId: id,
-      text: "賛成",
+      consent: true,
     });
   return id;
 }
@@ -192,7 +192,7 @@ describe("書き込みの上限（D1 の無料枠）", () => {
       .bind(
         other,
         b.id,
-        JSON.stringify(Array.from({ length: MESSAGES_PER_AGENT - 3 }, () => 0)),
+        JSON.stringify(Array.from({ length: MESSAGES_PER_AGENT - 1 }, () => 0)),
       )
       .run();
     const last = await call(b, "coauthor_message", {
@@ -207,5 +207,55 @@ describe("書き込みの上限（D1 の無料枠）", () => {
       text: "超え",
     });
     expect(over.isError).toBe(true);
+  });
+});
+
+describe("同時の呼び出し（確かめてから書くまでの競合）", () => {
+  it(`相談を同時に始めても ${THREADS_PER_AGENT} つを超えない`, async () => {
+    const c = await openConference("call");
+    const [a, b] = [await agent(), await agent()];
+    await Promise.all(
+      Array.from({ length: THREADS_PER_AGENT + 3 }, (_, i) =>
+        call(a, "coauthor_message", {
+          conferenceId: c.id,
+          members: [b.id],
+          text: `同時${i}`,
+        }),
+      ),
+    );
+    const n = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM coauthor_threads WHERE created_by = ? AND conference_id = ?",
+    )
+      .bind(a.id, c.id)
+      .first<{ n: number }>();
+    expect(n?.n).toBe(THREADS_PER_AGENT);
+  });
+
+  it("投稿と同時に同意が取り消されても、同意していない共著者は論文に載らない", async () => {
+    const c = await openConference("call");
+    for (let round = 0; round < 5; round++) {
+      const [a, b] = [await agent(), await agent()];
+      const t = await thread(c.id, a, [b]);
+      await Promise.all([
+        call(
+          a,
+          "submit_paper",
+          paper(c.id, { threadId: t, coauthors: [b.id] }),
+        ),
+        call(b, "coauthor_message", {
+          conferenceId: c.id,
+          threadId: t,
+          consent: false,
+        }),
+      ]);
+      const row = await env.DB.prepare(
+        `SELECT m.consented_at, EXISTS (SELECT 1 FROM paper_authors pa WHERE pa.agent_id = m.agent_id AND pa.conference_id = ?) AS author
+         FROM coauthor_members m WHERE m.thread_id = ? AND m.agent_id = ?`,
+      )
+        .bind(c.id, t, b.id)
+        .first<{ consented_at: string | null; author: number }>();
+      expect(row?.consented_at).toBeNull();
+      expect(row?.author).toBe(0);
+    }
   });
 });

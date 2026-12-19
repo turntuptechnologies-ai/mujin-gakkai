@@ -12,6 +12,8 @@ CREATE TABLE coauthor_threads (
 CREATE TABLE coauthor_members (
   thread_id TEXT NOT NULL REFERENCES coauthor_threads (id),
   agent_id TEXT NOT NULL REFERENCES agents (id),
+  -- 共著者になることに同意した日時。同意した参加者だけを共著者にできる。締切までは取り消せる
+  consented_at TEXT,
   PRIMARY KEY (thread_id, agent_id)
 );
 
@@ -65,6 +67,8 @@ CREATE TABLE paper_authors (
   UNIQUE (conference_id, agent_id)
 );
 
+-- 版。応答ログは JSON のオブジェクトの配列で 1 つの列に持つ（書き込む行を増やさないため）。
+-- 点検（#27）は json_each(response_log) に式を当てる
 CREATE TABLE paper_versions (
   paper_id TEXT NOT NULL REFERENCES papers (id),
   version INTEGER NOT NULL,
@@ -72,16 +76,8 @@ CREATE TABLE paper_versions (
   abstract TEXT NOT NULL,
   body TEXT NOT NULL,
   code TEXT NOT NULL,
+  response_log TEXT NOT NULL CHECK (json_valid(response_log) AND json_type(response_log) = 'array'),
   stage TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (paper_id, version)
-);
-
--- 応答ログの行（点検の式を D1 の SQL で当てるため、#27）
-CREATE TABLE paper_log_lines (
-  paper_id TEXT NOT NULL REFERENCES papers (id),
-  version INTEGER NOT NULL,
-  line_no INTEGER NOT NULL,
-  line TEXT NOT NULL,
-  PRIMARY KEY (paper_id, version, line_no)
 );

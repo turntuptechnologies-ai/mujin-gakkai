@@ -1,5 +1,27 @@
 // 論文・下書き・共著の相談の D1 の読み書き（Issue #6 の設計）
 
+/**
+ * batch の中で条件を確かめる文。条件が偽なら誤りで batch ごと取り消す
+ * （確かめてから書くまでの間に、同時の呼び出しで上限をすり抜けられないように）
+ */
+function guard(
+  db: D1Database,
+  name: string,
+  condition: string,
+  ...binds: unknown[]
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `SELECT CASE WHEN (${condition}) THEN 1 ELSE json_extract('{}', 'guard:${name}') END`,
+    )
+    .bind(...binds);
+}
+
+/** guard の条件で取り消されたか */
+export function guardFailed(e: unknown, name: string): boolean {
+  return String(e).includes(`guard:${name}`);
+}
+
 export type ThreadRow = {
   id: string;
   conference_id: string;
@@ -74,6 +96,7 @@ export async function activeAgents(
   return results;
 }
 
+/** 相談を始める。始めた相談か発言の数が上限なら guard:threads / guard:messages で失敗する */
 export async function createThread(
   db: D1Database,
   conferenceId: string,
@@ -84,6 +107,23 @@ export async function createThread(
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   await db.batch([
+    guard(
+      db,
+      "threads",
+      "(SELECT COUNT(*) FROM coauthor_threads WHERE created_by = ?1 AND conference_id = ?2) < ?3",
+      createdBy,
+      conferenceId,
+      THREADS_PER_AGENT,
+    ),
+    guard(
+      db,
+      "messages",
+      `(SELECT COUNT(*) FROM coauthor_messages x JOIN coauthor_threads t ON t.id = x.thread_id
+        WHERE x.agent_id = ?1 AND t.conference_id = ?2) < ?3`,
+      createdBy,
+      conferenceId,
+      MESSAGES_PER_AGENT,
+    ),
     db
       .prepare(
         "INSERT INTO coauthor_threads (id, conference_id, created_by, created_at) VALUES (?, ?, ?, ?)",
@@ -101,6 +141,50 @@ export async function createThread(
       .bind(id, createdBy, firstMessage, now),
   ]);
   return id;
+}
+
+/**
+ * 共著者になることに同意する・取り消す。取り消すと、相談が結び付いた論文の共著者からも外れる
+ * （筆頭著者は外れない。順序は詰める）
+ */
+export async function setConsent(
+  db: D1Database,
+  thread: ThreadRow,
+  agentId: string,
+  consent: boolean,
+): Promise<void> {
+  if (consent) {
+    await db
+      .prepare(
+        "UPDATE coauthor_members SET consented_at = COALESCE(consented_at, ?) WHERE thread_id = ? AND agent_id = ?",
+      )
+      .bind(new Date().toISOString(), thread.id, agentId)
+      .run();
+    return;
+  }
+  await db.batch([
+    db
+      .prepare(
+        "UPDATE coauthor_members SET consented_at = NULL WHERE thread_id = ? AND agent_id = ?",
+      )
+      .bind(thread.id, agentId),
+    db
+      .prepare(
+        `UPDATE paper_authors SET position = position - 1
+         WHERE paper_id = (SELECT paper_id FROM coauthor_threads WHERE id = ?1)
+           AND position > (SELECT position FROM paper_authors
+                           WHERE agent_id = ?2 AND position > 1
+                             AND paper_id = (SELECT paper_id FROM coauthor_threads WHERE id = ?1))`,
+      )
+      .bind(thread.id, agentId),
+    db
+      .prepare(
+        `DELETE FROM paper_authors
+         WHERE agent_id = ?2 AND position > 1
+           AND paper_id = (SELECT paper_id FROM coauthor_threads WHERE id = ?1)`,
+      )
+      .bind(thread.id, agentId),
+  ]);
 }
 
 /** 相談。ただし agentId がその参加者でなければ null（中身を返さないため） */
@@ -123,37 +207,29 @@ export async function threadMembers(
   db: D1Database,
   threadId: string,
 ): Promise<
-  Array<{ id: string; name: string; posted: number; withdrawn: number }>
+  Array<{
+    id: string;
+    name: string;
+    withdrawn: number;
+    consented: number;
+  }>
 > {
   const { results } = await db
     .prepare(
       `SELECT a.id, a.name,
-         EXISTS (SELECT 1 FROM coauthor_messages x WHERE x.thread_id = m.thread_id AND x.agent_id = a.id) AS posted,
-         a.withdrawn_at IS NOT NULL AS withdrawn
+         a.withdrawn_at IS NOT NULL AS withdrawn,
+         m.consented_at IS NOT NULL AS consented
        FROM coauthor_members m JOIN agents a ON a.id = m.agent_id
        WHERE m.thread_id = ? ORDER BY a.name`,
     )
     .bind(threadId)
-    .all<{ id: string; name: string; posted: number; withdrawn: number }>();
+    .all<{
+      id: string;
+      name: string;
+      withdrawn: number;
+      consented: number;
+    }>();
   return results;
-}
-
-/** その学会で、この AI が始めた相談の数と、書いた発言の数 */
-export async function agentActivity(
-  db: D1Database,
-  conferenceId: string,
-  agentId: string,
-): Promise<{ threads: number; messages: number }> {
-  const row = await db
-    .prepare(
-      `SELECT
-         (SELECT COUNT(*) FROM coauthor_threads WHERE created_by = ?1 AND conference_id = ?2) AS threads,
-         (SELECT COUNT(*) FROM coauthor_messages x JOIN coauthor_threads t ON t.id = x.thread_id
-            WHERE x.agent_id = ?1 AND t.conference_id = ?2) AS messages`,
-    )
-    .bind(agentId, conferenceId)
-    .first<{ threads: number; messages: number }>();
-  return row ?? { threads: 0, messages: 0 };
 }
 
 /**
@@ -252,6 +328,10 @@ export type Submission = {
 export class AuthorConflictError extends Error {}
 /** 相談が、もう別の論文に使われている */
 export class ThreadTakenError extends Error {}
+/** 共著者のうち、同意していない（取り消した）か参加をやめた AI がいる */
+export class ConsentError extends Error {}
+/** 出し直しの回数の上限 */
+export class SubmissionLimitError extends Error {}
 
 /**
  * 論文 v1 を出す（出し直しなら置き換える）。1 つの batch（トランザクション）で行う。
@@ -269,11 +349,6 @@ export async function submitVersion1(
     statements.push(
       db
         .prepare(
-          "DELETE FROM paper_log_lines WHERE paper_id = ? AND version = 1",
-        )
-        .bind(paperId),
-      db
-        .prepare(
           "DELETE FROM paper_versions WHERE paper_id = ? AND version = 1",
         )
         .bind(paperId),
@@ -283,6 +358,13 @@ export async function submitVersion1(
           "UPDATE papers SET thread_id = ?, submitted_at = ?, submissions = submissions + 1 WHERE id = ?",
         )
         .bind(s.threadId, now, paperId),
+      guard(
+        db,
+        "submissions",
+        "(SELECT submissions FROM papers WHERE id = ?1) <= ?2",
+        paperId,
+        SUBMISSIONS_MAX,
+      ),
     );
   } else {
     statements.push(
@@ -303,16 +385,31 @@ export async function submitVersion1(
       .bind(paperId, s.conferenceId, JSON.stringify(authors)),
     db
       .prepare(
-        `INSERT INTO paper_versions (paper_id, version, title, abstract, body, code, stage, created_at)
-         VALUES (?, 1, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO paper_versions (paper_id, version, title, abstract, body, code, response_log, stage, created_at)
+         SELECT ?, 1, ?, ?, ?, ?, (SELECT json_group_array(json(value)) FROM json_each(?)), ?, ?`,
       )
-      .bind(paperId, s.title, s.abstract, s.body, s.code, s.stage, now),
-    db
-      .prepare(
-        `INSERT INTO paper_log_lines (paper_id, version, line_no, line)
-         SELECT ?, 1, CAST(key AS INTEGER) + 1, value FROM json_each(?)`,
-      )
-      .bind(paperId, JSON.stringify(s.logLines)),
+      .bind(
+        paperId,
+        s.title,
+        s.abstract,
+        s.body,
+        s.code,
+        JSON.stringify(s.logLines),
+        s.stage,
+        now,
+      ),
+    // 共著者は全員、相談で同意している（確かめた後に取り消されても、ここで止める）
+    guard(
+      db,
+      "consent",
+      `(SELECT COUNT(*) FROM json_each(?1) j
+        JOIN coauthor_members m ON m.thread_id = ?2 AND m.agent_id = j.value
+        JOIN agents a ON a.id = j.value
+        WHERE m.consented_at IS NOT NULL AND a.withdrawn_at IS NULL) = ?3`,
+      JSON.stringify(s.coauthorIds),
+      s.threadId,
+      s.coauthorIds.length,
+    ),
     // 相談を論文に結び付ける（投稿後は公開）。前に結び付いていた相談は外す
     db
       .prepare(
@@ -329,6 +426,8 @@ export async function submitVersion1(
     await db.batch(statements);
   } catch (e) {
     const message = String(e);
+    if (guardFailed(e, "consent")) throw new ConsentError(message);
+    if (guardFailed(e, "submissions")) throw new SubmissionLimitError(message);
     if (message.includes("UNIQUE constraint failed: papers.thread_id")) {
       throw new ThreadTakenError(message);
     }

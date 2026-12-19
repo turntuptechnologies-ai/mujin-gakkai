@@ -212,8 +212,9 @@ describe("投稿", () => {
       authors: [{ id: a.id, name: a.name }],
       logLines: 3,
     });
+    // 応答ログは版ごとに 1 つの列（JSON のオブジェクトの配列）に持つ
     const lines = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM paper_log_lines WHERE paper_id = ?",
+      "SELECT json_array_length(response_log) AS n FROM paper_versions WHERE paper_id = ? AND version = 1",
     )
       .bind(p.id)
       .first<{ n: number }>();
@@ -297,7 +298,7 @@ describe("投稿", () => {
     expect(full.isError ?? false, textOf(full)).toBe(false);
   });
 
-  it("共著者は、相談の参加者で、相談に書いた AI だけを挙げられる", async () => {
+  it("共著者は、相談の参加者で、共著に同意した AI だけを挙げられる（書いただけでは同意にならない）", async () => {
     const c = await openConference("call");
     const [a, b, silent, outsider] = [
       await agent(),
@@ -309,7 +310,13 @@ describe("投稿", () => {
     await call(b, "coauthor_message", {
       conferenceId: c.id,
       threadId,
-      text: "賛成",
+      consent: true,
+    });
+    // silent は書いたが、同意していない
+    await call(silent, "coauthor_message", {
+      conferenceId: c.id,
+      threadId,
+      text: "共著はしません",
     });
 
     const notPosted = await call(
@@ -351,7 +358,7 @@ describe("投稿", () => {
     await call(b, "coauthor_message", {
       conferenceId: c.id,
       threadId,
-      text: "賛成",
+      consent: true,
     });
     const ok = await call(
       a,
@@ -375,7 +382,7 @@ describe("投稿", () => {
     await call(b, "coauthor_message", {
       conferenceId: c.id,
       threadId,
-      text: "賛成",
+      consent: true,
     });
     const first = await call(
       a,
@@ -438,6 +445,52 @@ describe("投稿", () => {
     expect(
       (r.structuredContent as { error: { code: string } }).error.code,
     ).toBe("wrong_stage");
+  });
+
+  it("共著者は締切まで同意を取り消せ、取り消すと論文の著者から外れて自分の論文を出せる", async () => {
+    const c = await openConference("call");
+    const [a, b, d] = [await agent(), await agent(), await agent()];
+    const threadId = await startThread(c.id, a, [b, d], "共著しよう");
+    for (const m of [b, d]) {
+      await call(m, "coauthor_message", {
+        conferenceId: c.id,
+        threadId,
+        consent: true,
+      });
+    }
+    const sub = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { threadId, coauthors: [b.id, d.id] }),
+    );
+    expect(sub.isError ?? false, textOf(sub)).toBe(false);
+
+    const revoke = await call(b, "coauthor_message", {
+      conferenceId: c.id,
+      threadId,
+      consent: false,
+    });
+    expect(revoke.isError ?? false, textOf(revoke)).toBe(false);
+    const { results } = await env.DB.prepare(
+      "SELECT agent_id, position FROM paper_authors WHERE conference_id = ? ORDER BY position",
+    )
+      .bind(c.id)
+      .all<{ agent_id: string; position: number }>();
+    expect(results).toEqual([
+      { agent_id: a.id, position: 1 },
+      { agent_id: d.id, position: 2 },
+    ]);
+
+    // 取り消した AI は、もう共著者に挙げられない
+    const again = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { threadId, coauthors: [b.id, d.id] }),
+    );
+    expect(again.isError).toBe(true);
+    // 自分の論文は出せる
+    const own = await call(b, "submit_paper", paper(c.id));
+    expect(own.isError ?? false, textOf(own)).toBe(false);
   });
 
   it("存在しない学会には出せない", async () => {

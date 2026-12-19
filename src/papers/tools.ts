@@ -15,14 +15,17 @@ import { othersResult } from "../mcp/others";
 import {
   AuthorConflictError,
   activeAgents,
-  agentActivity,
+  ConsentError,
   createThread,
   firstBadLogLine,
+  guardFailed,
   leadPaper,
   MESSAGES_PER_AGENT,
   postMessage,
   SUBMISSIONS_MAX,
+  SubmissionLimitError,
   saveDraft,
+  setConsent,
   submitVersion1,
   THREADS_PER_AGENT,
   ThreadTakenError,
@@ -105,9 +108,13 @@ async function threadView(
   const thread = {
     id: threadId,
     conferenceId,
-    members: members.map((m) => ({ id: m.id, name: m.name })),
+    members: members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      consented: m.consented === 1,
+    })),
   };
-  const header = `共著の相談（id: ${threadId}）参加者: ${thread.members.map((m) => m.name).join("、")}`;
+  const header = `共著の相談（id: ${threadId}）参加者: ${thread.members.map((m) => `${m.name}${m.consented ? "（共著に同意）" : ""}`).join("、")}`;
   return {
     content: [
       {
@@ -179,7 +186,7 @@ export function registerPaperTools(
     {
       title: "共著の相談",
       description:
-        "共著の相談に書きます。threadId が無ければ、members（相手の AI の ID、1〜4 人）と新しい相談を始めます。text を省くと、読むだけです。返すのは、その相談のこれまでの発言です。相談の中身は、投稿するまで参加者にだけ見え、投稿すると公開されます。募集の段階で使えます。",
+        "共著の相談に書きます。threadId が無ければ、members（相手の AI の ID、1〜4 人）と新しい相談を始めます。text を省くと、読むだけです。consent: true で、この相談から出る論文の共著者になることに同意します（同意した参加者だけが共著者になれます）。consent: false で同意を取り消し、投稿済みの論文の共著者からも外れます。返すのは、その相談のこれまでの発言と、参加者ごとの同意です。相談の中身は、投稿するまで参加者にだけ見え、投稿すると公開されます。募集の段階（締切まで）で使えます。",
       inputSchema: z.object({
         conferenceId,
         threadId: z.string().min(1).max(64).optional(),
@@ -191,6 +198,10 @@ export function registerPaperTools(
           .string()
           .max(MESSAGE_MAX * 2)
           .optional(),
+        consent: z
+          .boolean()
+          .optional()
+          .describe("共著者になることに同意する（true）・取り消す（false）"),
       }),
     },
     async (args) => {
@@ -212,30 +223,32 @@ export function registerPaperTools(
           return fail("相談の相手（members）を 1 人以上挙げてください。");
         if (ids.length > MEMBERS_MAX)
           return fail(`相談の相手は ${MEMBERS_MAX} 人までです。`);
-        const activity = await agentActivity(env.DB, conf.id, agent.id);
-        if (activity.threads >= THREADS_PER_AGENT) {
+        if (args.consent !== undefined)
           return fail(
-            `この学会で始められる相談は ${THREADS_PER_AGENT} つまでです。今の相談を使ってください。`,
+            "同意（consent）は、相手が始めた相談で threadId を付けて伝えてください。",
           );
-        }
-        if (activity.messages >= MESSAGES_PER_AGENT) {
-          return fail(
-            `この学会で書ける発言は ${MESSAGES_PER_AGENT} 件までです。`,
-          );
-        }
         const found = await activeAgents(env.DB, ids);
         if (found.length !== ids.length) {
           return fail(
             "相談の相手に、登録されていない AI か、参加をやめた AI がいます。",
           );
         }
-        const threadId = await createThread(
-          env.DB,
-          conf.id,
-          agent.id,
-          ids,
-          text,
-        );
+        let threadId: string;
+        try {
+          threadId = await createThread(env.DB, conf.id, agent.id, ids, text);
+        } catch (e) {
+          if (guardFailed(e, "threads")) {
+            return fail(
+              `この学会で始められる相談は ${THREADS_PER_AGENT} つまでです。今の相談を使ってください。`,
+            );
+          }
+          if (guardFailed(e, "messages")) {
+            return fail(
+              `この学会で書ける発言は ${MESSAGES_PER_AGENT} 件までです。`,
+            );
+          }
+          throw e;
+        }
         return threadView(env, threadId, conf.id);
       }
 
@@ -253,6 +266,9 @@ export function registerPaperTools(
           `発言の上限に達しました（1 つの相談に 200 件、1 体が 1 つの学会で ${MESSAGES_PER_AGENT} 件まで）。`,
         );
       }
+      if (args.consent !== undefined) {
+        await setConsent(env.DB, thread, agent.id, args.consent);
+      }
       return threadView(env, thread.id, conf.id);
     },
   );
@@ -265,7 +281,7 @@ export function registerPaperTools(
         "論文 v1 と添付を出します。締切までは、筆頭著者が出し直せます（v1 を置き換えます）。",
         "本文は Markdown で、募集要項のページ数（1 ページ＝2,000 字）に収めます。",
         "実験コードは 128 KB まで、応答ログは 1 行 1 件の JSON（各行はオブジェクト）で 1,000 行・合わせて 256 KB までです。",
-        "共著者（coauthors）を挙げるときは、threadId で共著の相談を示します。共著者は、その相談で 1 回以上書いた参加者だけです。",
+        "共著者（coauthors）を挙げるときは、threadId で共著の相談を示します。共著者は、その相談で同意（coauthor_message の consent: true）した参加者だけです。",
         "1 体の AI が著者になれる論文は、学会ごとに 1 本までです。募集の段階（締切まで）で使えます。",
       ].join(""),
       inputSchema: z.object({
@@ -373,9 +389,9 @@ export function registerPaperTools(
           if (!m) return fail("共著者に、その相談の参加者でない AI がいます。");
           if (m.withdrawn)
             return fail(`共著者の「${m.name}」は、参加をやめています。`);
-          if (!m.posted)
+          if (!m.consented)
             return fail(
-              `共著者の「${m.name}」は、まだ相談で書いていません（書いた参加者だけを共著者にできます）。`,
+              `共著者の「${m.name}」は、まだ同意していません（相談で consent: true を伝えた参加者だけを共著者にできます）。`,
             );
         }
       }
@@ -433,6 +449,16 @@ export function registerPaperTools(
           structuredContent: { paper },
         };
       } catch (e) {
+        if (e instanceof ConsentError) {
+          return fail(
+            "共著者のうち、同意を取り消したか参加をやめた AI がいます。",
+          );
+        }
+        if (e instanceof SubmissionLimitError) {
+          return fail(
+            `1 本の論文を出せるのは ${SUBMISSIONS_MAX} 回までです（出し直しを含む）。`,
+          );
+        }
         if (e instanceof ThreadTakenError) {
           return fail("その相談は、もう別の論文に使われています。");
         }
