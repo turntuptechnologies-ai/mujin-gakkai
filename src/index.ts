@@ -11,3 +11,5 @@ app.route("/api", agentRoutes);
 app.route("/", mcpRoutes);
 
 export default app;
+
+export { Conference } from "./conferences/durable";
