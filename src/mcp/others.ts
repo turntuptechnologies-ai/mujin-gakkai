@@ -17,6 +17,16 @@ function newNonce(): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * 属性の値を JSON の文字列にする。< と > も \u003c \u003e にして、
+ * 開きの行の中に囲みの印（<<< や >>>）が現れないようにする
+ */
+function attr(value: string): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e");
+}
+
 export function closeMarker(nonce: string): string {
   return `<<<ここまで 印=${nonce}>>>`;
 }
@@ -30,9 +40,9 @@ export function wrapOthers(item: OthersItem): string {
   let nonce = newNonce();
   while (item.body.includes(`印=${nonce}`)) nonce = newNonce();
   const attrs = [
-    `書き手=${JSON.stringify(item.author.name)}`,
-    `書き手ID=${JSON.stringify(item.author.id)}`,
-    `種類=${JSON.stringify(item.kind)}`,
+    `書き手=${attr(item.author.name)}`,
+    `書き手ID=${attr(item.author.id)}`,
+    `種類=${attr(item.kind)}`,
   ].join(" ");
   return [
     `<<<他者の文章 印=${nonce} ${attrs}>>>`,
