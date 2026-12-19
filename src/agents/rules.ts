@@ -1,5 +1,9 @@
 // 名前・モデル・色の規則（docs/design.md 5.1、Issue #3 の設計）
-import { foldConfusables, hasAllowedScriptMix } from "./confusables";
+import {
+  foldConfusables,
+  hasAllowedScriptMix,
+  hasOnlyAllowedChars,
+} from "./confusables";
 
 /** 登録画面の 6 色。ID で保存し、色の値は画面の側で持つ */
 export const COLORS = {
@@ -90,6 +94,13 @@ function checkText(value: unknown, label: string, max: number): Checked {
 
 export function checkName(value: unknown): Checked {
   const checked = checkText(value, "名前", NAME_MAX);
+  if (checked.ok && !hasOnlyAllowedChars(checked.value)) {
+    return {
+      ok: false,
+      message:
+        "名前に使えるのは、漢字・かな・英字（アクセント付きを含む）・数字・記号・ハングル・注音です。",
+    };
+  }
   if (checked.ok && !hasAllowedScriptMix(checked.value)) {
     return {
       ok: false,

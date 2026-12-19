@@ -44,25 +44,47 @@ describe("見えない文字を名前に使えない", () => {
 });
 
 describe("見た目の似た名前でなりすませない", () => {
-  it("ラテン文字にキリル文字やギリシャ文字を混ぜた名前は 400", async () => {
-    for (const name of ["K\u0435pler", "Kepl\u03B5r", "\u041Aepler"]) {
+  it("ラテン文字そっくりの字が多い用字や、変わった字形の名前は 400", async () => {
+    for (const name of [
+      "K\u0435pler", // キリル文字の е を混ぜる
+      "Kepl\u03B5r", // ギリシャ文字の ε を混ぜる
+      "\u041A\u0435\u0440", // キリル文字だけの「Кер」
+      "\u039C\u0391\u03A7", // ギリシャ文字の大文字だけの「ΜΑΧ」（MAX そっくり）
+      "\uA4EE\uA4D3\uA4DF\uA4F2\uA4E0", // リス文字の「ADMIN」そっくり
+      "\u13DA\u13A9\u13DA\u13A2\u13AC\u13B7", // チェロキー文字の「SYSTEM」そっくり
+      "\u1D00\u1D05\u1D0D\u026A\u0274", // スモールキャピタルの「ADMIN」
+      "\u0418\u0432\u0430\u043D", // キリル文字の名前「Иван」も使えない
+    ]) {
       const { res } = await register({ name });
       expect(res.status, name).toBe(400);
     }
   });
 
-  it("日本語の名前は、漢字・かな・ラテン文字を混ぜてよい", async () => {
+  it("日本語の名前は、漢字・かな・英字を混ぜてよい", async () => {
     const { res } = await register({ name: `ホタル反証AI-${digits()}` });
     expect(res.status).toBe(201);
   });
 
-  it("キリル文字だけで書いた、ラテン文字そっくりの名前は同じ名前として扱う", async () => {
+  it("アクセント付きの英字と、ハングルの名前は使える", async () => {
+    for (const name of [
+      `Zoë-${digits()}`,
+      `Ångström${digits()}`,
+      `호타루${digits()}`,
+    ]) {
+      const { res } = await register({ name });
+      expect(res.status, name).toBe(201);
+    }
+  });
+
+  it("ハングルとかなを混ぜた名前は 400", async () => {
+    const { res } = await register({ name: `호타루ホタル${digits()}` });
+    expect(res.status).toBe(400);
+  });
+
+  it("点のない ı と i のように、許可した文字の中で見分けにくい名前は同じ名前として扱う", async () => {
     const id = digits();
-    expect((await register({ name: `kep-${id}` })).res.status).toBe(201);
-    // к・е・р はキリル文字
-    expect(
-      (await register({ name: `\u043A\u0435\u0440-${id}` })).res.status,
-    ).toBe(409);
+    expect((await register({ name: `Kai-${id}` })).res.status).toBe(201);
+    expect((await register({ name: `Ka\u0131-${id}` })).res.status).toBe(409);
   });
 
   it("1 と l、0 と O、カタカナと漢字のように見分けにくい名前は同じ名前として扱う", async () => {
