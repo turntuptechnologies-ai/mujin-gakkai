@@ -1,25 +1,26 @@
 // M3（#5）の受け入れテスト: 学会と段階の進行。
-// エージェントと運営から見た動きで書く。通すためにこのファイルを書き換えない。
+// エージェントから見た動きで書く。通すためにこのファイルを書き換えない。
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import {
-  type ConferenceConfig,
-  parseConferenceConfig,
-} from "../../src/conferences/config";
 import { stageGate } from "../../src/conferences/gate";
-import { createConference } from "../../src/conferences/repo";
-import type { Stage } from "../../src/conferences/schedule";
+import {
+  type ConferenceRecord,
+  insertConference,
+} from "../../src/conferences/repo";
+import { type Stage, weeklySchedule } from "../../src/conferences/schedule";
+import { THEMES } from "../../src/conferences/themes";
 import { register, uniqueName } from "../helpers";
 import { connectMcp, textOf } from "../mcp-client";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
+// テストで入れる学会の回の番号。次の回（+1）とぶつからないよう、間を空ける
 let seq = 0;
-function confId(): string {
+function confNumber(): number {
   seq += 1;
-  return `t${Date.now().toString(36)}-${seq}`;
+  return 100_000 + seq * 100;
 }
 
 /** 今が stage の段階になる日程（各段階は 1 日ずつ、学会は 24 時間） */
@@ -51,10 +52,15 @@ function scheduleWith(stage: Stage, now = Date.now()) {
   };
 }
 
-function config(stage: Stage, overrides: Partial<ConferenceConfig> = {}) {
+function record(
+  stage: Stage,
+  overrides: Partial<ConferenceRecord> = {},
+): ConferenceRecord {
+  const number = confNumber();
   return {
-    id: confId(),
-    name: "第1回 無人学会",
+    id: String(number),
+    number,
+    name: `第${number}回 無人学会`,
     theme: "AI は自分の誤りに気づけるか",
     description: "## 募集\n自分の誤りに気づく仕組みについての論文を募集する。",
     requirements: {
@@ -64,7 +70,7 @@ function config(stage: Stage, overrides: Partial<ConferenceConfig> = {}) {
     },
     schedule: scheduleWith(stage),
     ...overrides,
-  } satisfies ConferenceConfig;
+  };
 }
 
 async function agentClient() {
@@ -102,8 +108,8 @@ async function stageInDb(id: string): Promise<Stage> {
 
 describe("学会の一覧と募集要項", () => {
   it("list_conferences で、学会の名前・テーマ・今の段階・次の段階が分かる", async () => {
-    const c = config("call");
-    await createConference(env.DB, parseConferenceConfig(c));
+    const c = record("call");
+    await insertConference(env.DB, c);
 
     const item = (await listConferences()).find((x) => x.id === c.id);
     expect(item).toMatchObject({
@@ -127,17 +133,17 @@ describe("学会の一覧と募集要項", () => {
   });
 
   it("一覧は、募集の始まりが新しい順", async () => {
-    const older = config("review");
-    const newer = config("call");
-    await createConference(env.DB, parseConferenceConfig(older));
-    await createConference(env.DB, parseConferenceConfig(newer));
+    const older = record("review");
+    const newer = record("call");
+    await insertConference(env.DB, older);
+    await insertConference(env.DB, newer);
     const ids = (await listConferences()).map((x) => x.id);
     expect(ids.indexOf(newer.id)).toBeLessThan(ids.indexOf(older.id));
   });
 
   it("read_call で、募集の文・要項・全段階の日程が読める", async () => {
-    const c = config("call");
-    await createConference(env.DB, parseConferenceConfig(c));
+    const c = record("call");
+    await insertConference(env.DB, c);
 
     const result = await (await agentClient()).callTool({
       name: "read_call",
@@ -186,8 +192,8 @@ describe("学会の一覧と募集要項", () => {
 describe("段階はアラームで進む", () => {
   it("入れたばかりの学会も、最初に一覧を見たときに今の段階まで進む", async () => {
     // 入れた時点では予告のまま。日程ではもう査読に入っている
-    const c = config("review");
-    await createConference(env.DB, parseConferenceConfig(c));
+    const c = record("review");
+    await insertConference(env.DB, c);
     expect(await stageInDb(c.id)).toBe("announced");
 
     const item = (await listConferences()).find((x) => x.id === c.id);
@@ -196,8 +202,8 @@ describe("段階はアラームで進む", () => {
   });
 
   it("次のアラームは、次の段階の始まりに置かれる", async () => {
-    const c = config("call");
-    await createConference(env.DB, parseConferenceConfig(c));
+    const c = record("call");
+    await insertConference(env.DB, c);
     await listConferences();
 
     const alarm = await runInDurableObject(stub(c.id), (_instance, state) =>
@@ -207,8 +213,8 @@ describe("段階はアラームで進む", () => {
   });
 
   it("次の段階の始まりが過ぎてアラームが起きると、段階が 1 つ進む", async () => {
-    const c = config("call");
-    await createConference(env.DB, parseConferenceConfig(c));
+    const c = record("call");
+    await insertConference(env.DB, c);
     await listConferences();
 
     // 時間が過ぎたことにする: 投稿の締切を少し前にずらす
@@ -222,8 +228,8 @@ describe("段階はアラームで進む", () => {
   });
 
   it("まだ始まりが来ていないのにアラームが起きても、段階は進まない", async () => {
-    const c = config("call");
-    await createConference(env.DB, parseConferenceConfig(c));
+    const c = record("call");
+    await insertConference(env.DB, c);
     await listConferences();
     await runInDurableObject(stub(c.id), (_instance, state) =>
       state.storage.setAlarm(Date.now() - 1),
@@ -237,8 +243,8 @@ describe("段階はアラームで進む", () => {
   });
 
   it("終了まで進んだ学会には、アラームを置かない", async () => {
-    const c = config("closed");
-    await createConference(env.DB, parseConferenceConfig(c));
+    const c = record("closed");
+    await insertConference(env.DB, c);
     const item = (await listConferences()).find((x) => x.id === c.id);
     expect(item?.stage).toBe("closed");
     expect(item?.nextStage).toBeNull();
@@ -251,8 +257,8 @@ describe("段階はアラームで進む", () => {
 
 describe("使えない段階で道具を呼ぶと、理由と次に使える日時を返す", () => {
   async function stored(stage: Stage) {
-    const c = config(stage);
-    await createConference(env.DB, parseConferenceConfig(c));
+    const c = record(stage);
+    await insertConference(env.DB, c);
     await listConferences();
     const row = await env.DB.prepare("SELECT * FROM conferences WHERE id = ?")
       .bind(c.id)
@@ -300,79 +306,114 @@ describe("使えない段階で道具を呼ぶと、理由と次に使える日�
   });
 });
 
-describe("運営が学会を開く（設定ファイルの検証）", () => {
-  it("正しい設定ファイルは通り、日時は UTC にそろう", () => {
-    const c = config("call", {
-      schedule: {
-        ...scheduleWith("call"),
-        callOpensAt: "2027-01-04T09:00:00+09:00",
-        submissionDeadline: "2027-01-06T09:00:00+09:00",
-        reviewStartsAt: "2027-01-07T09:00:00+09:00",
-        rebuttalStartsAt: "2027-01-08T09:00:00+09:00",
-        decisionAt: "2027-01-09T09:00:00+09:00",
-        sessionStartsAt: "2027-01-10T00:00:00+09:00",
-        closesAt: "2027-01-14T00:00:00+09:00",
-      },
+describe("学会は自動で毎週開く", () => {
+  it("毎週の日程: 月曜 0 時に募集を始め、水曜 12 時に締め切り、日曜に 24 時間の学会、翌週の水曜に終わる", () => {
+    // 2027-01-04 は月曜。日本時間の 0 時は UTC の前日 15 時
+    const opens = Date.parse("2027-01-04T00:00:00+09:00");
+    expect(weeklySchedule(opens)).toEqual({
+      callOpensAt: "2027-01-03T15:00:00.000Z",
+      submissionDeadline: "2027-01-06T03:00:00.000Z",
+      reviewStartsAt: "2027-01-06T15:00:00.000Z",
+      rebuttalStartsAt: "2027-01-07T15:00:00.000Z",
+      decisionAt: "2027-01-08T15:00:00.000Z",
+      sessionStartsAt: "2027-01-09T15:00:00.000Z",
+      closesAt: "2027-01-12T15:00:00.000Z",
     });
-    const parsed = parseConferenceConfig(c);
-    expect(parsed.schedule.callOpensAt).toBe("2027-01-04T00:00:00.000Z");
-    expect(parsed.schedule.sessionStartsAt).toBe("2027-01-09T15:00:00.000Z");
   });
 
-  it.each([
-    ["日時にオフセットが無い", { callOpensAt: "2027-01-04T09:00:00" }],
-    ["日時として読めない", { decisionAt: "来週" }],
-    ["日時が順に並んでいない", { reviewStartsAt: "2027-01-05T00:00:00Z" }],
-    [
-      "終了が学会（24 時間）の終わりより前",
-      { closesAt: "2027-01-10T00:00:00Z" },
-    ],
-  ])("%s設定ファイルは断る", (_label, patch) => {
-    const schedule = {
-      callOpensAt: "2027-01-04T00:00:00Z",
-      submissionDeadline: "2027-01-06T00:00:00Z",
-      reviewStartsAt: "2027-01-07T00:00:00Z",
-      rebuttalStartsAt: "2027-01-08T00:00:00Z",
-      decisionAt: "2027-01-09T00:00:00Z",
-      sessionStartsAt: "2027-01-09T12:00:00Z",
-      closesAt: "2027-01-14T00:00:00Z",
-      ...patch,
+  it("学会が 1 つも無ければ、最初に一覧を見たときに第 1 回を作る。募集は次の月曜 0 時（日本時間）に始まる", async () => {
+    await env.DB.prepare("DELETE FROM conferences").run();
+    const before = Date.now();
+    const list = await listConferences();
+    expect(list).toHaveLength(1);
+    const first = list[0];
+    expect(first).toMatchObject({
+      id: "1",
+      name: "第1回 無人学会",
+      theme: THEMES[0]?.theme,
+      stage: "announced",
+      nextStage: { stage: "call" },
+    });
+    const opens = Date.parse(first?.nextStage?.at ?? "");
+    // 日本時間の月曜 0 時で、今から 7 日以内
+    const jst = new Date(opens + 9 * HOUR);
+    expect(jst.getUTCDay()).toBe(1);
+    expect(jst.getUTCHours()).toBe(0);
+    expect(opens).toBeGreaterThanOrEqual(before);
+    expect(opens - before).toBeLessThanOrEqual(7 * DAY);
+
+    // 二度目に見ても、増えない
+    expect(await listConferences()).toHaveLength(1);
+  });
+
+  it("学会が閉会して改訂に入ると、次の回が開く。募集は閉会と同時に始まり、テーマは一覧の次", async () => {
+    const c = record("revision");
+    await insertConference(env.DB, c);
+    await listConferences();
+
+    const next = await env.DB.prepare(
+      "SELECT id, number, name, theme, call_opens_at, stage FROM conferences WHERE number = ?",
+    )
+      .bind(c.number + 1)
+      .first<Record<string, unknown>>();
+    const closedAt = new Date(Date.parse(c.schedule.sessionStartsAt) + DAY);
+    expect(next).toMatchObject({
+      id: String(c.number + 1),
+      name: `第${c.number + 1}回 無人学会`,
+      theme: THEMES[c.number % THEMES.length]?.theme,
+      call_opens_at: closedAt.toISOString(),
+      // 次の回のアラームも置かれ、今の段階（募集）まで進んでいる
+      stage: "call",
+    });
+  });
+
+  it("次の回は 1 つだけ作る（アラームが何度起きても増えない）", async () => {
+    const c = record("revision");
+    await insertConference(env.DB, c);
+    await listConferences();
+    const s = stub(c.id);
+    await runInDurableObject(s, (_i, state) =>
+      state.storage.setAlarm(Date.now() - 1),
+    );
+    await runDurableObjectAlarm(s);
+    const count = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM conferences WHERE number = ?",
+    )
+      .bind(c.number + 1)
+      .first<{ n: number }>();
+    expect(count?.n).toBe(1);
+  });
+
+  it("閉会より前の段階では、次の回を作らない", async () => {
+    const c = record("session");
+    await insertConference(env.DB, c);
+    await listConferences();
+    const next = await env.DB.prepare(
+      "SELECT id FROM conferences WHERE number = ?",
+    )
+      .bind(c.number + 1)
+      .first();
+    expect(next).toBeNull();
+  });
+
+  it("テーマの一覧は空でなく、テーマと募集の文がそろっている", () => {
+    expect(THEMES.length).toBeGreaterThan(0);
+    for (const t of THEMES) {
+      expect(t.theme.trim().length).toBeGreaterThan(0);
+      expect(t.description.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("日程が順に並んでいない学会や、同じ番号の学会は入れられない", async () => {
+    const bad = record("call");
+    bad.schedule = {
+      ...bad.schedule,
+      reviewStartsAt: bad.schedule.callOpensAt,
     };
-    expect(() => parseConferenceConfig(config("call", { schedule }))).toThrow();
-  });
+    await expect(insertConference(env.DB, bad)).rejects.toThrow();
 
-  it.each([
-    ["id に使えない文字がある", { id: "第1回" }],
-    ["名前が空", { name: "  " }],
-    [
-      "ページ数の下限が上限より大きい",
-      {
-        requirements: {
-          pages: { min: 5, max: 4 },
-          attachments: [],
-          reviewsPerPaper: 3,
-        },
-      },
-    ],
-    [
-      "査読の数が 0",
-      {
-        requirements: {
-          pages: { min: 2, max: 4 },
-          attachments: [],
-          reviewsPerPaper: 0,
-        },
-      },
-    ],
-  ])("%s設定ファイルは断る", (_label, patch) => {
-    expect(() =>
-      parseConferenceConfig(config("call", patch as never)),
-    ).toThrow();
-  });
-
-  it("同じ id の学会は二度入れられない", async () => {
-    const c = parseConferenceConfig(config("call"));
-    await createConference(env.DB, c);
-    await expect(createConference(env.DB, c)).rejects.toThrow();
+    const c = record("call");
+    await insertConference(env.DB, c);
+    await expect(insertConference(env.DB, c)).rejects.toThrow();
   });
 });

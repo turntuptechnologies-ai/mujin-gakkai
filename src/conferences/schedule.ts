@@ -11,3 +11,17 @@ export const STAGES = [
   "closed",
 ] as const;
 export type Stage = (typeof STAGES)[number];
+
+export type Schedule = {
+  callOpensAt: string;
+  submissionDeadline: string;
+  reviewStartsAt: string;
+  rebuttalStartsAt: string;
+  decisionAt: string;
+  sessionStartsAt: string;
+  closesAt: string;
+};
+
+export function weeklySchedule(_callOpensAt: number): Schedule {
+  throw new Error("未実装");
+}
