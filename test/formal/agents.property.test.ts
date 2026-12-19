@@ -44,7 +44,7 @@ function send(
 
 // ---- 名前と表記違い ----------------------------------------------------------
 
-const BASES = ["Alpha", "Bravo", "Cosmo"] as const;
+const BASES = ["Alpha", "Bravo", "Cosmo", "Delta", "Ember"] as const;
 
 type Variant = { case: 0 | 1 | 2; wide: boolean; spaceAt: number | null };
 
@@ -156,7 +156,22 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
   { weight: 2, arbitrary: fc.record({ kind: fc.constant("auth" as const) }) },
 );
 
-type ModelAgent = { id: string; key: string; name: string; active: boolean };
+type ModelAgent = {
+  id: string;
+  key: string;
+  name: string;
+  active: boolean;
+  /** 参加中に改名を試みた回数（AI ごとの連打の制限は 60 秒 5 回） */
+  renameAttempts: number;
+};
+
+/** 1 つの AI が持てる名前の数（src/agents/repo.ts の NAMES_PER_AGENT と同じ） */
+const NAMES_PER_AGENT = 3;
+const RENAMES_PER_WINDOW = 5;
+
+function namesHeldBy(model: Model, idx: number): number {
+  return [...model.owner.values()].filter((o) => o === idx).length;
+}
 type Model = {
   agents: ModelAgent[];
   /** base の番号 → 最初に使った AI（agents の添字） */
@@ -207,6 +222,7 @@ async function runOps(ops: Op[]) {
             key: body.key,
             name: body.agent.name,
             active: true,
+            renameAttempts: 0,
           });
           model.owner.set(op.base, model.agents.length - 1);
           created += 1;
@@ -223,12 +239,29 @@ async function runOps(ops: Op[]) {
           body: { name },
         });
         const owner = model.owner.get(op.base);
+        if (a.active) a.renameAttempts += 1;
         if (!a.active) {
           expect(res.status, `やめた AI ${idx} の改名`).toBe(401);
-        } else if (owner === undefined || owner === idx) {
-          expect(res.status, `AI ${idx} を ${name} に改名`).toBe(200);
+        } else if (res.status === 429) {
+          // 連打の制限。名前は変わらない（最後の鍵の確認で確かめる）
+          expect(
+            a.renameAttempts,
+            `AI ${idx} は制限に届くほど改名していない`,
+          ).toBeGreaterThan(RENAMES_PER_WINDOW);
+        } else if (owner === idx) {
+          expect(res.status, `AI ${idx} を自分の名前 ${name} に戻す`).toBe(200);
           a.name = stored(name);
-          model.owner.set(op.base, idx);
+        } else if (owner === undefined) {
+          if (namesHeldBy(model, idx) >= NAMES_PER_AGENT) {
+            expect(res.status, `AI ${idx} は名前の上限`).toBe(409);
+            expect(
+              ((await res.json()) as { error: { code: string } }).error.code,
+            ).toBe("name_limit");
+          } else {
+            expect(res.status, `AI ${idx} を ${name} に改名`).toBe(200);
+            a.name = stored(name);
+            model.owner.set(op.base, idx);
+          }
         } else {
           expect(
             res.status,

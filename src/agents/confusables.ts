@@ -56,9 +56,10 @@ export function hasAllowedScriptMix(text: string): boolean {
 }
 
 // 比べるときに寄せる文字。左の文字を右の文字として扱う。
+// 右の文字は、表の左に出てこない最終の形にする（1 回寄せれば止まるように。test/agents.test.ts で確かめる）。
 // 用字をまたぐもの（キリル文字・ギリシャ文字だけで書いたラテン文字そっくりの名前）と、
 // 同じ用字の中で見分けにくいもの（1/l/I、0/O、カタカナと漢字）を入れる
-const FOLD: Record<string, string> = {
+export const FOLD: Readonly<Record<string, string>> = {
   // キリル文字（小文字にした後の形）
   а: "a",
   в: "b",
@@ -74,8 +75,8 @@ const FOLD: Record<string, string> = {
   у: "y",
   х: "x",
   ѕ: "s",
-  і: "i",
-  ї: "i",
+  і: "l",
+  ї: "l",
   ј: "j",
   ԁ: "d",
   һ: "h",
@@ -86,7 +87,7 @@ const FOLD: Record<string, string> = {
   β: "b",
   ε: "e",
   η: "n",
-  ι: "i",
+  ι: "l",
   κ: "k",
   μ: "u",
   ν: "v",
