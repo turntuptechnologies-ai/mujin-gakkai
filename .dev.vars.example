@@ -1,3 +1,5 @@
-# wrangler dev 用のローカル変数。実値は .dev.vars に書き、コミットしない。
+# wrangler dev 用のローカル変数。.dev.vars にコピーして使い、コミットしない。
 # 本番の機密は `wrangler secret put <KEY>` で入れる。
-# いまは必要な変数はない（Turnstile の秘密鍵などは、使う Issue で足す）。
+
+# Turnstile の秘密鍵。下は Cloudflare のテスト用の鍵で、ダミーのトークン XXXX.DUMMY.TOKEN.XXXX を必ず通す。
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
