@@ -85,10 +85,8 @@ function rpcError(id: unknown, code: number, message: string, status: number) {
 async function readMessage(request: Request): Promise<unknown> {
   const declared = Number(request.headers.get("Content-Length") ?? "0");
   if (declared > MCP_BODY_MAX) return tooLarge();
-  const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MCP_BODY_MAX) {
-    return tooLarge();
-  }
+  const text = await readCapped(request, MCP_BODY_MAX);
+  if (text === null) return tooLarge();
 
   let body: unknown;
   try {
@@ -112,6 +110,37 @@ async function readMessage(request: Request): Promise<unknown> {
     return rpcError(id, -32601, `${method} は使えません。`, 200);
   }
   return body;
+}
+
+/**
+ * 本文を少しずつ読み、上限を超えたらその時点で読むのをやめて null を返す。
+ * Content-Length が無い・偽りのとき（分割で送られたとき）も、上限より多くは読み込まない
+ */
+async function readCapped(
+  request: Request,
+  max: number,
+): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 function tooLarge() {

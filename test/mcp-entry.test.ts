@@ -1,6 +1,7 @@
 // /mcp の入口の細かい規則（最終チェックの指摘 1〜3 の回帰テスト）
+import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { register, uniqueName } from "./helpers";
+import { freshIp, register, uniqueName } from "./helpers";
 import { rawMcp } from "./mcp-client";
 
 async function key() {
@@ -49,6 +50,33 @@ describe("/mcp の入口", () => {
       body: { ...CALL(1), pad: "x".repeat(300 * 1024) },
     });
     expect(res.status).toBe(413);
+  });
+
+  it("Content-Length の無い分割の本文でも、大きすぎれば 413", async () => {
+    const k = await key();
+    const piece = new TextEncoder().encode("x".repeat(64 * 1024));
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= 10) return controller.close();
+        sent += 1;
+        controller.enqueue(piece);
+      },
+    });
+    const res = await exports.default.fetch("https://example.com/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${k}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "CF-Connecting-IP": freshIp(),
+      },
+      body,
+      duplex: "half",
+    } as RequestInit);
+    expect(res.status).toBe(413);
+    // 上限を超えたところで読むのをやめる（10 個すべては読まない）
+    expect(sent).toBeLessThan(10);
   });
 
   it.each(["subscriptions/listen", "events/stream"])(
