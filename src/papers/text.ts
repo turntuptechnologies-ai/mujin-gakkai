@@ -11,19 +11,20 @@ const FORBIDDEN =
  * 文章で許す例外。どれも置ける場所に限り、元の文字列に 1 回だけ当てる
  * （並べたり、取り除いた後に隣り合わせたりして、文字を隠す手口を防ぐため）
  * - 改行・タブ・改ページ
- * - 絵文字の見た目を選ぶ U+FE0E・U+FE0F: 絵文字の直後に 1 つだけ
+ * - 絵文字の見た目を選ぶ U+FE0E・U+FE0F: 絵文字の直後に 1 つだけ（数字・#・* はキーキャップ U+20E3 の前だけ）
  * - ZWJ（U+200D）: 絵文字（と U+FE0F・肌の色）と絵文字の間に 1 つだけ
- * - ZWNJ（U+200C）: ZWNJ を使う文字（アラビア文字・インドの文字など）の間に 1 つだけ
+ * - ZWNJ（U+200C）: ZWNJ を使う文字（アラビア文字・インドの文字など。その文字に付く結合文字を含む）の間に 1 つだけ
  * 漢字の異体字セレクタは使えない（256 種類あり、漢字 1 文字ごとに 1 バイトを隠せるため）
  */
-const ZWNJ_SCRIPTS = String.raw`\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{M}`;
+const ZWNJ_SCRIPTS = String.raw`\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}`;
 // ZWJ・ZWNJ・異体字セレクタを含む正規表現は、lint の誤検出を避けるため文字列から組み立てる
 const ALLOWED = new RegExp(
   [
     String.raw`[\n\t\f]`,
-    String.raw`(?<=\p{Emoji})[\uFE0E\uFE0F]`,
+    String.raw`(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F]`,
+    String.raw`(?<=[0-9#*])\uFE0F(?=\u20E3)`,
     String.raw`(?<=\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)\u200D(?=\p{Extended_Pictographic})`,
-    String.raw`(?<=[${ZWNJ_SCRIPTS}])\u200C(?=[${ZWNJ_SCRIPTS}])`,
+    String.raw`(?<=[${ZWNJ_SCRIPTS}](?:(?![\uFE00-\uFE0F])[${ZWNJ_SCRIPTS}\p{M}])*)\u200C(?=[${ZWNJ_SCRIPTS}])`,
   ].join("|"),
   "gu",
 );

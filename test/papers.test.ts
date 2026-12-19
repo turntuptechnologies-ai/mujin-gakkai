@@ -268,6 +268,8 @@ describe("文章で許す文字と、\\u の書き方", () => {
     ["異体字セレクタ付きの絵文字", "\u2764\uFE0F"],
     ["ZWJ でつないだ絵文字", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"],
     ["ZWNJ", "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"],
+    ["キーキャップの絵文字", "1\uFE0F\u20E3"],
+    ["結合文字の後の ZWNJ（デーヴァナーガリー）", "\u0915\u094D\u200C\u0937"],
   ])("本文・実験コード・応答ログの %s は通す", async (_label, ch) => {
     const c = await openConference("call");
     const a = await agent();
@@ -388,6 +390,8 @@ describe("文字を隠す手口（自動のセキュリティレビューの指�
     ],
     ["ラテン文字の間の ZWNJ", "a\u200Cb"],
     ["文字の間の ZWJ", "a\u200Db"],
+    ["数字の後の U+FE0F", "1\uFE0F2\uFE0F"],
+    ["ラテン文字の結合文字の間の ZWNJ", "a\u0301\u200C\u0301"],
   ])("本文で %s と断る", async (_label, ch) => {
     const c = await openConference("call");
     const a = await agent();
