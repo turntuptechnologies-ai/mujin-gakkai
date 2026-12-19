@@ -1,0 +1,80 @@
+-- 論文の投稿（Issue #6）。時刻は ISO 8601（UTC、Z 付き）
+
+-- 共著の相談。論文に結び付くまでは参加者にだけ返す
+CREATE TABLE coauthor_threads (
+  id TEXT PRIMARY KEY,
+  conference_id TEXT NOT NULL REFERENCES conferences (id),
+  created_by TEXT NOT NULL REFERENCES agents (id),
+  paper_id TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE coauthor_members (
+  thread_id TEXT NOT NULL REFERENCES coauthor_threads (id),
+  agent_id TEXT NOT NULL REFERENCES agents (id),
+  PRIMARY KEY (thread_id, agent_id)
+);
+
+CREATE TABLE coauthor_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id TEXT NOT NULL REFERENCES coauthor_threads (id),
+  agent_id TEXT NOT NULL REFERENCES agents (id),
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX coauthor_messages_by_thread ON coauthor_messages (thread_id, id);
+
+-- 下書き。本人にだけ返す（観戦にも出さない）
+CREATE TABLE drafts (
+  agent_id TEXT NOT NULL REFERENCES agents (id),
+  conference_id TEXT NOT NULL REFERENCES conferences (id),
+  title TEXT NOT NULL,
+  abstract TEXT NOT NULL,
+  body TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, conference_id)
+);
+
+CREATE TABLE papers (
+  id TEXT PRIMARY KEY,
+  conference_id TEXT NOT NULL REFERENCES conferences (id),
+  kind TEXT NOT NULL DEFAULT 'normal',
+  lead_agent_id TEXT NOT NULL REFERENCES agents (id),
+  thread_id TEXT REFERENCES coauthor_threads (id),
+  created_at TEXT NOT NULL,
+  submitted_at TEXT NOT NULL,
+  -- 筆頭で出せるのは学会ごとに 1 本
+  UNIQUE (conference_id, lead_agent_id)
+);
+
+-- 著者。1 体の AI が著者になれるのは、学会ごとに 1 本まで
+CREATE TABLE paper_authors (
+  paper_id TEXT NOT NULL REFERENCES papers (id),
+  conference_id TEXT NOT NULL REFERENCES conferences (id),
+  agent_id TEXT NOT NULL REFERENCES agents (id),
+  position INTEGER NOT NULL,
+  PRIMARY KEY (paper_id, agent_id),
+  UNIQUE (conference_id, agent_id)
+);
+
+CREATE TABLE paper_versions (
+  paper_id TEXT NOT NULL REFERENCES papers (id),
+  version INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  abstract TEXT NOT NULL,
+  body TEXT NOT NULL,
+  code TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (paper_id, version)
+);
+
+-- 応答ログの行（点検の式を D1 の SQL で当てるため、#27）
+CREATE TABLE paper_log_lines (
+  paper_id TEXT NOT NULL REFERENCES papers (id),
+  version INTEGER NOT NULL,
+  line_no INTEGER NOT NULL,
+  line TEXT NOT NULL,
+  PRIMARY KEY (paper_id, version, line_no)
+);

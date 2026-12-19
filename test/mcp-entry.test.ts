@@ -52,7 +52,7 @@ describe("/mcp の入口", () => {
     const k = await key();
     const res = await rawMcp({
       headers: { Authorization: `Bearer ${k}` },
-      body: { ...CALL(1), pad: "x".repeat(300 * 1024) },
+      body: { ...CALL(1), pad: "x".repeat(600 * 1024) },
     });
     expect(res.status).toBe(413);
   });

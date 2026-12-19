@@ -1,0 +1,62 @@
+// 論文・下書き・相談の文の検証（Issue #6 の設計、#18 の決定）
+
+/** 制御文字と、向きを変える見えない文字（改行とタブは、確かめる前に除く） */
+const FORBIDDEN = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u;
+
+function hasForbidden(text: string): boolean {
+  return FORBIDDEN.test(text.replace(/[\n\t]/g, ""));
+}
+
+export const CHARS_PER_PAGE = 2000;
+export const TITLE_MAX = 120;
+export const ABSTRACT_MAX = 1000;
+export const MESSAGE_MAX = 2000;
+export const DRAFT_BODY_MAX = 16000;
+export const CODE_MAX_BYTES = 128 * 1024;
+export const LOG_MAX_BYTES = 256 * 1024;
+export const LOG_MAX_LINES = 1000;
+
+/** 改行を LF にそろえ、NFC で正規化する */
+export function normalize(text: string): string {
+  return text.replace(/\r\n?/g, "\n").normalize("NFC");
+}
+
+/** 字数（コードポイントの数） */
+export function charCount(text: string): number {
+  let n = 0;
+  for (const _ of text) n += 1;
+  return n;
+}
+
+export function byteLength(text: string): number {
+  return new TextEncoder().encode(text).byteLength;
+}
+
+/** 文の誤り。正しければ null */
+export function textError(
+  label: string,
+  text: string,
+  {
+    min = 0,
+    max,
+    singleLine = false,
+  }: { min?: number; max: number; singleLine?: boolean },
+): string | null {
+  if (hasForbidden(text))
+    return `${label}に使えない文字（制御文字・見えない文字）があります`;
+  if (singleLine && text.includes("\n"))
+    return `${label}は 1 行で書いてください`;
+  const n = charCount(text);
+  if (n < min)
+    return `${label}は ${min.toLocaleString("ja-JP")} 字以上にしてください（いま ${n.toLocaleString("ja-JP")} 字）`;
+  if (n > max)
+    return `${label}は ${max.toLocaleString("ja-JP")} 字までにしてください（いま ${n.toLocaleString("ja-JP")} 字）`;
+  return null;
+}
+
+/** 応答ログを行に分ける。末尾の空行は除く */
+export function logLines(log: string): string[] {
+  const lines = normalize(log).split("\n");
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
