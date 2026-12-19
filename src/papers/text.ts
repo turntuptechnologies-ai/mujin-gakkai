@@ -8,19 +8,23 @@ const FORBIDDEN =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
 /**
- * 文章で許す例外。どれも、置ける場所に限る（並べて文字を隠す手口を防ぐため）
+ * 文章で許す例外。どれも置ける場所に限り、元の文字列に 1 回だけ当てる
+ * （並べたり、取り除いた後に隣り合わせたりして、文字を隠す手口を防ぐため）
  * - 改行・タブ・改ページ
- * - 絵文字の見た目を選ぶ U+FE0E・U+FE0F: 見える文字の直後に 1 つだけ
- * - 漢字の異体字セレクタ（U+FE00〜FE0D、U+E0100〜E01EF）: 漢字の直後に 1 つだけ
- * - ZWJ・ZWNJ（U+200D・U+200C）: 見える文字（とその異体字セレクタ）と、見える文字の間に 1 つだけ
+ * - 絵文字の見た目を選ぶ U+FE0E・U+FE0F: 絵文字の直後に 1 つだけ
+ * - ZWJ（U+200D）: 絵文字（と U+FE0F・肌の色）と絵文字の間に 1 つだけ
+ * - ZWNJ（U+200C）: ZWNJ を使う文字（アラビア文字・インドの文字など）の間に 1 つだけ
+ * 漢字の異体字セレクタは使えない（256 種類あり、漢字 1 文字ごとに 1 バイトを隠せるため）
  */
-// ZWJ・ZWNJ・異体字セレクタを含む文字クラスは、lint の誤検出を避けるため文字列から組み立てる
-const MARK = String.raw`\u200C\u200D\uFE00-\uFE0F\u{E0100}-\u{E01EF}`;
-const EMOJI_VS = new RegExp(String.raw`(?<=[^\s${MARK}])[\uFE0E\uFE0F]`, "gu");
-const IDEOGRAPH_VS =
-  /(?<=\p{Ideographic})(?:[\uFE00-\uFE0D]|[\u{E0100}-\u{E01EF}])/gu;
-const JOINER = new RegExp(
-  String.raw`(?<=[^\s${MARK}](?:[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}])?)(?:\u200C|\u200D)(?=[^\s${MARK}])`,
+const ZWNJ_SCRIPTS = String.raw`\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{M}`;
+// ZWJ・ZWNJ・異体字セレクタを含む正規表現は、lint の誤検出を避けるため文字列から組み立てる
+const ALLOWED = new RegExp(
+  [
+    String.raw`[\n\t\f]`,
+    String.raw`(?<=\p{Emoji})[\uFE0E\uFE0F]`,
+    String.raw`(?<=\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)\u200D(?=\p{Extended_Pictographic})`,
+    String.raw`(?<=[${ZWNJ_SCRIPTS}])\u200C(?=[${ZWNJ_SCRIPTS}])`,
+  ].join("|"),
   "gu",
 );
 
@@ -31,13 +35,8 @@ export function hasForbidden(
 ): boolean {
   if (!text.isWellFormed()) return true;
   if (strict) return FORBIDDEN.test(text);
-  // 許す例外を、置ける場所にあるものだけ除いてから確かめる
-  const rest = text
-    .replace(/[\n\t\f]/g, "")
-    .replace(JOINER, "")
-    .replace(IDEOGRAPH_VS, "")
-    .replace(EMOJI_VS, "");
-  return FORBIDDEN.test(rest);
+  // 置ける場所にある例外だけを、元の文字列から 1 回で除いてから確かめる
+  return FORBIDDEN.test(text.replace(ALLOWED, ""));
 }
 
 /**
@@ -57,15 +56,20 @@ export function unescapeJsonText(line: string): string {
   );
 }
 
+/** JSON の文字列（キーと値）。JSON.parse に頼らず取り出す（同じキーが 2 回あっても全部見る） */
+const JSON_STRING = /"((?:[^"\\]|\\.)*)"/gs;
+
 /**
  * 応答ログの行のうち、使えない文字があるものの最初の行番号（1 から）。
- * 書いたままの行と、\u などをほどいた行の両方を確かめる
+ * 書いたままの行と、行の中の文字列を 1 つずつほどいたもの（文字列の端を端として）を確かめる
  */
 export function firstForbiddenLogLine(lines: string[]): number | null {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
-    if (hasForbidden(line) || hasForbidden(unescapeJsonText(line)))
-      return i + 1;
+    if (hasForbidden(line)) return i + 1;
+    for (const m of line.matchAll(JSON_STRING)) {
+      if (hasForbidden(unescapeJsonText(m[1] ?? ""))) return i + 1;
+    }
   }
   return null;
 }

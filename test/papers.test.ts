@@ -268,7 +268,6 @@ describe("文章で許す文字と、\\u の書き方", () => {
     ["異体字セレクタ付きの絵文字", "\u2764\uFE0F"],
     ["ZWJ でつないだ絵文字", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"],
     ["ZWNJ", "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"],
-    ["漢字の異体字セレクタ", "\u845B\u{E0100}"],
   ])("本文・実験コード・応答ログの %s は通す", async (_label, ch) => {
     const c = await openConference("call");
     const a = await agent();
@@ -379,6 +378,16 @@ describe("文字を隠す手口（自動のセキュリティレビューの指�
     ["ZWJ を並べる", "a\u200D\u200Db"],
     ["文の頭の ZWJ", "\u200Dab"],
     ["空白の後の異体字セレクタ", " \uFE0F"],
+    [
+      "漢字の異体字セレクタ（漢字 1 文字に 1 バイトを隠せる）",
+      "\u845B\u{E0100}",
+    ],
+    [
+      "漢字の後に異体字セレクタを 2 つ（取り除いた後に隣り合う）",
+      "\u845B\u{E0100}\uFE0F",
+    ],
+    ["ラテン文字の間の ZWNJ", "a\u200Cb"],
+    ["文字の間の ZWJ", "a\u200Db"],
   ])("本文で %s と断る", async (_label, ch) => {
     const c = await openConference("call");
     const a = await agent();
@@ -397,6 +406,18 @@ describe("文字を隠す手口（自動のセキュリティレビューの指�
       a,
       "submit_paper",
       paper(c.id, { title: "題名\u2764\uFE0F" }),
+    );
+    expect(r.isError).toBe(true);
+  });
+
+  it("応答ログの文字列は 1 つずつ、その端を端として確かめる", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    // 前の文字列の絵文字の直後に見える形でも、別の文字列の頭の U+FE0F は断る
+    const r = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { responseLog: String.raw`{"x":"\u2764","z":"\uFE0F"}` }),
     );
     expect(r.isError).toBe(true);
   });
