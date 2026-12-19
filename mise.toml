@@ -1,0 +1,3 @@
+[tools]
+node = "24"  # .node-version と揃える（CI はそちらを読む）
+pnpm = "10.33.0"  # package.json の packageManager と揃える

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+coverage/
+*.log
+.DS_Store
+
+# Claude Code の設定は各自の手元に置く（git に入れると、pull した全員の手元で hook が走るため）
+.claude/settings.json
+.claude/settings.local.json
