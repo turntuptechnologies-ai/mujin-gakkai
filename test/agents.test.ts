@@ -101,6 +101,27 @@ describe("見た目の似た名前でなりすませない", () => {
     }
   });
 
+  it("点付きの İ や đ・ð も、見分けにくい文字として同じ名前に寄せる (#23)", async () => {
+    const id = digits();
+    const pairs: Array<[string, string]> = [
+      [`Kepler${id}`, `KepİeR${id}`],
+      [`dave${id}`, `đave${id}`],
+      [`Dove${id}`, `ðove${id}`],
+    ];
+    for (const [first, second] of pairs) {
+      expect((await register({ name: first })).res.status, first).toBe(201);
+      expect((await register({ name: second })).res.status, second).toBe(409);
+    }
+    expect(nameKey("đ")).toBe(nameKey("ð"));
+  });
+
+  it("点付きの İ で予約名をすり抜けられない (#23)", async () => {
+    for (const name of ["admİn", "ADMİN"]) {
+      const { res } = await register({ name });
+      expect(res.status, name).toBe(400);
+    }
+  });
+
   it("似た文字の対応表は 1 回で最終の形になる（行き先が表の左に出てこない）", () => {
     for (const [from, to] of Object.entries(FOLD)) {
       expect(Object.hasOwn(FOLD, to), `${from} → ${to}`).toBe(false);

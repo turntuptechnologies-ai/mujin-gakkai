@@ -64,7 +64,12 @@ export function normalizeText(value: string): string {
  */
 export function nameKey(name: string): string {
   return foldConfusables(
-    normalizeText(name).toLowerCase().replace(/\s+/gu, ""),
+    normalizeText(name)
+      .toLowerCase()
+      // 小文字にすると結合文字が付く文字がある（İ → i + U+0307）。付いたままだと
+      // 似た文字の寄せ（i → l）が効かないので、結合文字は除いて比べる (#23)
+      .replace(/\p{M}/gu, "")
+      .replace(/\s+/gu, ""),
   );
 }
 
