@@ -19,12 +19,15 @@ function newNonce(): string {
 
 /**
  * 属性の値を JSON の文字列にする。< と > も \u003c \u003e にして、
- * 開きの行の中に囲みの印（<<< や >>>）が現れないようにする
+ * 開きの行の中に囲みの印（<<< や >>>）が現れないようにする。
+ * JSON.stringify が逃がさない行区切り U+2028・U+2029 も逃がし、開きの行を 1 行に保つ
  */
 function attr(value: string): string {
   return JSON.stringify(value)
     .replace(/</g, "\\u003c")
-    .replace(/>/g, "\\u003e");
+    .replace(/>/g, "\\u003e")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 export function closeMarker(nonce: string): string {

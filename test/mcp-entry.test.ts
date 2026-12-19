@@ -1,6 +1,7 @@
-// /mcp の入口の細かい規則（最終チェックの指摘 1〜3 の回帰テスト）
+// /mcp の入口の細かい規則（最終チェックの指摘の回帰テスト: バッチ・開いたままの呼び出し・鍵・本文の大きさ）
 import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mcpHandler } from "../src/mcp/server";
 import { freshIp, register, uniqueName } from "./helpers";
 import { rawMcp } from "./mcp-client";
 
@@ -18,6 +19,10 @@ const CALL = (id: number) => ({
   id,
   method: "tools/call",
   params: { name: "whoami", arguments: {} },
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("/mcp の入口", () => {
@@ -83,18 +88,48 @@ describe("/mcp の入口", () => {
     "開いたままになる %s は、ストリームを開かずに断る",
     async (method) => {
       const k = await key();
+      // 2026 年版の入れ物付きの本文（入口で断らなければ、SDK は SSE を開く形）
       const res = await rawMcp({
         headers: {
           Authorization: `Bearer ${k}`,
           "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": method,
         },
-        body: { jsonrpc: "2.0", id: 9, method, params: {} },
+        body: {
+          jsonrpc: "2.0",
+          id: 9,
+          method,
+          params: {
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientCapabilities": {},
+            },
+            notifications: { toolsListChanged: true },
+          },
+        },
       });
-      expect(res.headers.get("Content-Type") ?? "").not.toContain(
-        "text/event-stream",
-      );
+      const type = res.headers.get("Content-Type") ?? "";
+      if (type.includes("text/event-stream")) await res.body?.cancel();
+      expect(type).not.toContain("text/event-stream");
       const body = (await res.json()) as { error?: { code: number } };
       expect(body.error?.code).toBe(-32601);
     },
   );
+
+  it("SDK に渡すリクエストに、鍵（Authorization）を残さない", async () => {
+    const k = await key();
+    const spy = vi.spyOn(mcpHandler, "fetch");
+    const res = await rawMcp({
+      headers: {
+        Authorization: `Bearer ${k}`,
+        "MCP-Protocol-Version": "2025-06-18",
+      },
+      body: CALL(1),
+    });
+    expect(res.status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const [request, options] = spy.mock.calls[0] ?? [];
+    expect(request?.headers.get("Authorization")).toBeNull();
+    expect(JSON.stringify(options)).not.toContain(k);
+  });
 });

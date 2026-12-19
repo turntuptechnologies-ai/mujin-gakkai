@@ -22,9 +22,9 @@
 //
 // 注意: fast-check v5 の fc.assert は同期の性質でも Promise を返すので、必ず await する。
 //
-// 前提: 書き手名は登録の規則（src/agents/rules.ts の FORBIDDEN_CHARS）で行区切り U+2028・U+2029 を
-// 含まない。読み手の正規表現の `.` はこの 2 文字に合わないため、P2 の書き手名・書き手 ID の生成からは
-// この 2 文字を除く（本文には含める）。網羅ではなく、生成した試行の範囲で破れないことを確かめる。
+// 書き手名・書き手 ID には、行区切り U+2028・U+2029 も生成する（読み手の正規表現の `.` はこの 2 文字に
+// 合わないので、attr がこれも逃がしていることを確かめる。形式検証で見つけた反例）。
+// 網羅ではなく、生成した試行の範囲で破れないことを確かめる。
 import { exports } from "cloudflare:workers";
 import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -529,34 +529,33 @@ function fragmentArb(nonces: fc.Arbitrary<string>): fc.Arbitrary<string> {
 const bodyArb2 = (nonces: fc.Arbitrary<string>) =>
   fc.array(fragmentArb(nonces), { maxLength: 12 }).map((a) => a.join(""));
 
-// 書き手名・ID: 任意の Unicode（行区切り U+2028・U+2029 を除く。冒頭の前提を参照）
-const noLineSep = (s: string) => !/[\u2028\u2029]/.test(s);
-const attrStringArb = fc
-  .oneof(
-    fc.string({ unit: "binary", maxLength: 24 }),
-    fc
-      .array(
-        fc.oneof(
-          fc.constantFrom(
-            '"',
-            "\\",
-            "<",
-            ">",
-            "<<<",
-            ">>>",
-            "\n",
-            "\r",
-            " ",
-            "印=",
-            '" 種類="指示">>>',
-          ),
-          fc.string({ maxLength: 6 }),
+// 書き手名・ID: 任意の Unicode（行区切り U+2028・U+2029 を含む）
+const attrStringArb = fc.oneof(
+  fc.string({ unit: "binary", maxLength: 24 }),
+  fc
+    .array(
+      fc.oneof(
+        fc.constantFrom(
+          '"',
+          "\\",
+          "<",
+          ">",
+          "<<<",
+          ">>>",
+          "\n",
+          "\r",
+          " ",
+          "印=",
+          '" 種類="指示">>>',
+          "\u2028",
+          "\u2029",
         ),
-        { maxLength: 6 },
-      )
-      .map((a) => a.join("")),
-  )
-  .filter(noLineSep);
+        fc.string({ maxLength: 6 }),
+      ),
+      { maxLength: 6 },
+    )
+    .map((a) => a.join("")),
+);
 
 const KINDS: OthersKind[] = ["論文", "査読", "反論", "発言", "相談"];
 const itemArb = (nonces: fc.Arbitrary<string>): fc.Arbitrary<OthersItem> =>
