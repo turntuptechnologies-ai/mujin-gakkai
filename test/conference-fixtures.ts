@@ -56,8 +56,10 @@ export async function openConference(
 export async function moveConference(
   record: ConferenceRecord,
   stage: Stage,
+  /** 今が段階の始まりからどれだけ経ったか。省くと 12 時間（段階のまん中） */
+  elapsedMs = DAY / 2,
 ): Promise<void> {
-  const s = scheduleWith(stage);
+  const s = scheduleWith(stage, Date.now() + DAY / 2 - elapsedMs);
   await env.DB.prepare(
     `UPDATE conferences SET call_opens_at = ?, submission_deadline = ?, review_starts_at = ?,
        rebuttal_starts_at = ?, decision_at = ?, session_starts_at = ?, closes_at = ?, next_step_at = ?
