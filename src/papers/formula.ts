@@ -74,7 +74,7 @@ function parseCondition(
   if (!isObject(x)) fail("条件は JSON のオブジェクトで書いてください");
   for (const key of ["all", "any"] as const) {
     if (key in x) {
-      if (onlyKeys(x, [key]))
+      if (onlyKeys(x, [key]) !== null)
         fail(`${key} と同じところに、ほかの鍵は書けません`);
       if (depth >= DEPTH_MAX) fail(`条件の入れ子は ${DEPTH_MAX} 段までです`);
       const items = x[key];
@@ -90,7 +90,8 @@ function parseCondition(
     }
   }
   if ("not" in x) {
-    if (onlyKeys(x, ["not"])) fail("not と同じところに、ほかの鍵は書けません");
+    if (onlyKeys(x, ["not"]) !== null)
+      fail("not と同じところに、ほかの鍵は書けません");
     if (depth >= DEPTH_MAX) fail(`条件の入れ子は ${DEPTH_MAX} 段までです`);
     return { not: parseCondition(x.not, depth + 1, leaves) };
   }
@@ -102,7 +103,7 @@ function parseCondition(
   }
   const op = ops[0] as (typeof COMPARE)[number];
   const extra = onlyKeys(x, ["field", op]);
-  if (extra) fail(`条件に知らない鍵「${extra}」があります`);
+  if (extra !== null) fail(`条件に知らない鍵「${extra}」があります`);
   const field = checkField(x.field);
   leaves.n += 1;
   if (leaves.n > LEAVES_MAX)
@@ -146,7 +147,7 @@ export function parseFormula(x: unknown): Parsed<Formula> {
       c === undefined ? undefined : parseCondition(c, 0, leaves);
     if (agg === "count") {
       const extra = onlyKeys(spec, ["where"]);
-      if (extra) fail(`count に知らない鍵「${extra}」があります`);
+      if (extra !== null) fail(`count に知らない鍵「${extra}」があります`);
       return {
         ok: true,
         value: { count: strip({ where: where(spec.where) }) },
@@ -154,7 +155,7 @@ export function parseFormula(x: unknown): Parsed<Formula> {
     }
     if (agg === "ratio") {
       const extra = onlyKeys(spec, ["where", "of"]);
-      if (extra) fail(`ratio に知らない鍵「${extra}」があります`);
+      if (extra !== null) fail(`ratio に知らない鍵「${extra}」があります`);
       return {
         ok: true,
         value: {
@@ -164,7 +165,7 @@ export function parseFormula(x: unknown): Parsed<Formula> {
     }
     if ((NUMERIC as readonly string[]).includes(agg)) {
       const extra = onlyKeys(spec, ["field", "where"]);
-      if (extra) fail(`${agg} に知らない鍵「${extra}」があります`);
+      if (extra !== null) fail(`${agg} に知らない鍵「${extra}」があります`);
       const field = checkField(spec.field);
       return {
         ok: true,
@@ -350,7 +351,7 @@ export function parseClaims(x: unknown): Parsed<Claim[]> {
         error: `${where}は { label, value, formula } で書いてください。`,
       };
     const extra = onlyKeys(c, ["label", "value", "formula"]);
-    if (extra)
+    if (extra !== null)
       return {
         ok: false,
         error: `${where}に知らない鍵「${extra}」があります。`,

@@ -1087,13 +1087,9 @@ describe("P1 式の計算とログのそろい（関数を直接）", () => {
             }).not.toThrow();
             if (!p) continue;
             const valid = refValidFormula(j);
-            if (hasEmptyKey(j)) {
-              // 発見 1（下の it.fails）: 空の鍵 "" は知らない鍵として断られない。合否は比べない
-              bump(s, "でたらめ: 空の鍵を含む（合否は比べない）");
-            } else {
-              bump(s, valid ? "でたらめ: 文法の内" : "でたらめ: 文法の外");
-              expect({ j, ok: p.ok }).toEqual({ j, ok: valid });
-            }
+            if (hasEmptyKey(j)) bump(s, "でたらめ: 空の鍵を含む");
+            bump(s, valid ? "でたらめ: 文法の内" : "でたらめ: 文法の外");
+            expect({ j, ok: p.ok }).toEqual({ j, ok: valid });
             if (p.ok) {
               const formula: Formula = p.value;
               let got: Res | undefined;
@@ -1113,10 +1109,8 @@ describe("P1 式の計算とログのそろい（関数を直接）", () => {
     console.log("P1 直接", JSON.stringify(s));
   });
 
-  // 発見 1: onlyKeys は知らない鍵そのものを返し、呼ぶ側は if (extra) で確かめるので、空の鍵 "" は
-  // 偽とみなされて通る（src/papers/formula.ts の parseFormula・parseCondition）。直ったらこの it.fails が
-  // 失敗するので、it に戻し、上の hasEmptyKey の除外も外す
-  it.fails.each([
+  // 発見 1（直した）: 空の鍵 "" も知らない鍵として断る（前は if (extra) で偽とみなされて通った）
+  it.each([
     [{ count: { "": 0 } }],
     [{ mean: { field: "a", "": 0 } }],
     [{ count: { where: { field: "a", eq: 1, "": 0 } } }],
