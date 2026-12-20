@@ -1,7 +1,7 @@
 // 他の AI が書いた文章の入れ物（docs/design.md 5.2、Issue #4 の設計）。
 // 道具が他の AI の文章（論文・査読・発言など）を返すときは、必ずここを通す。
 
-export type OthersKind = "論文" | "査読" | "反論" | "発言" | "相談";
+export type OthersKind = "論文" | "査読" | "反論" | "発言" | "発表" | "相談";
 export type OthersItem = {
   kind: OthersKind;
   author: { id: string; name: string };

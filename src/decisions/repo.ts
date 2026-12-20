@@ -91,6 +91,8 @@ export type DecisionDbRow = {
   starts_at: string | null;
   ends_at: string | null;
   poster_code: string | null;
+  /** 口頭で発表した日時（#36）。閉会の後も空なら「発表せず」 */
+  presented_at: string | null;
 };
 
 const PUBLIC = `JOIN conferences c ON c.id = d.conference_id
