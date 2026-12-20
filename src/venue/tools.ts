@@ -262,7 +262,11 @@ export function registerVenueTools(
     async (args) => {
       const text = normalize(args.text);
       const error = textError("発言", text, { min: 1, max: SAY_TEXT_MAX });
-      if (error) return fail(`${error}。`);
+      if (error) {
+        // 道具の層で断るときも、会期の中なら来訪には数える（#36）
+        await run(args.conferenceId, { kind: "look" }, false);
+        return fail(`${error}。`);
+      }
       const r = await run(args.conferenceId, { kind: "say", text }, false);
       if (isResult(r)) return r;
       if (r.res.kind !== "said") return fail("話せませんでした。");
