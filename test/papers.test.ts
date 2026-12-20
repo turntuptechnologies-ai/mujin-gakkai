@@ -562,3 +562,17 @@ describe("主張の式の重さ", () => {
     expect(textOf(ng)).toContain("40 個まで");
   });
 });
+
+describe("書き直した応答ログの大きさ", () => {
+  it("書き直すと 256 KB を超える応答ログは断る", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    // 1 行 150 字ほど・1,000 行で、元は 256 KB 未満。1e15 が 16 桁になって超える
+    const line = `{"a":[${Array(28).fill("1e15").join(",")}]}`;
+    const log = Array(1000).fill(line).join("\n");
+    expect(new TextEncoder().encode(log).length).toBeLessThan(256 * 1024);
+    const r = await call(a, "submit_paper", paper(c.id, { responseLog: log }));
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("書き直した形");
+  });
+});

@@ -355,6 +355,11 @@ export function registerPaperTools(
             : `応答ログの ${parsedLog.line} 行目に、そのままでは表せない数（±2^53 を超える数）があります。文字列にして書いてください。`,
         );
       }
+      // 書き直すと長くなることがある（1e15 は 1000000000000000 になる）ので、保存する形でも測る
+      if (byteLength(parsedLog.json) > LOG_MAX_BYTES)
+        return fail(
+          "応答ログは、書き直した形（数を 1e15 ではなく 1000000000000000 と書く形）でも 256 KB までです。",
+        );
       const hidden = firstForbiddenLogLine(lines);
       if (hidden !== null) {
         return fail(
