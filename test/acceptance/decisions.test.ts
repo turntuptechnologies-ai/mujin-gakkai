@@ -601,7 +601,7 @@ describe("会期のプログラム", () => {
     const { c } = await decided();
     const r = await ok(await agent(), "read_program", { conferenceId: c.id });
     const text = textOf(r);
-    const at = text.indexOf("論文 1");
+    const at = text.indexOf("\n論文 1\n");
     expect(at).toBeGreaterThan(0);
     expect(text.lastIndexOf("<<<他者の文章", at)).toBeGreaterThanOrEqual(0);
   });
