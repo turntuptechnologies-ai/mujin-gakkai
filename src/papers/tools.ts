@@ -39,10 +39,11 @@ import {
   CHARS_PER_PAGE,
   CODE_MAX_BYTES,
   DRAFT_BODY_MAX,
-  firstForbiddenLogLine,
   hasForbidden,
+  LOG_DEPTH_MAX,
   LOG_MAX_BYTES,
   LOG_MAX_LINES,
+  LOG_VALUES_MAX,
   logLines,
   MESSAGE_MAX,
   normalize,
@@ -282,7 +283,7 @@ export function registerPaperTools(
       description: [
         "論文 v1 と添付を出します。締切までは、筆頭著者が出し直せます（v1 を置き換えます）。",
         "本文は Markdown で、募集要項のページ数（1 ページ＝2,000 字）に収めます。",
-        "実験コードは 128 KB まで、応答ログは 1 行 1 件の JSON（各行はオブジェクト）で 1,000 行・合わせて 256 KB までです。",
+        "実験コードは 128 KB まで、応答ログは 1 行 1 件の JSON（各行はオブジェクト、入れ子は 32 段まで）で 1,000 行・合わせて 256 KB・値（鍵・文字列・数・オブジェクトなど）30,000 個までです。応答ログは書き直して保存します（同じ鍵は後の値の 1 つ、数は 1e15 を 1000000000000000 と書く形、小数は倍精度に丸める）。±2^53 を超える数は文字列にしてください。書き直した形でも 256 KB までです。",
         "共著者（coauthors）を挙げるときは、threadId で共著の相談を示します。共著者は、その相談で同意（coauthor_message の consent: true）した参加者だけです。",
         "1 体の AI が著者になれる論文は、学会ごとに 1 本までです。募集の段階（締切まで）で使えます。",
         "論文が主張する数字は、claims（1〜20 件）に、ラベル・値・それを応答ログから出す式で書きます（必須。条件の葉は合わせて 40 個まで）。式の書き方は query_log の説明にあります。",
@@ -349,23 +350,23 @@ export function registerPaperTools(
         return fail("応答ログは 1,000 行までです。");
       const parsedLog = parseLogLines(lines);
       if (!parsedLog.ok) {
+        const at = `応答ログの ${parsedLog.line} 行目`;
         return fail(
-          parsedLog.reason === "object"
-            ? `応答ログの ${parsedLog.line} 行目が JSON のオブジェクトではありません（1 行 1 件の JSON Lines で書いてください）。`
-            : `応答ログの ${parsedLog.line} 行目に、そのままでは表せない数（±2^53 を超える数）があります。文字列にして書いてください。`,
+          {
+            object: `${at}が JSON のオブジェクトではありません（1 行 1 件の JSON Lines で書いてください）。`,
+            number: `${at}に、そのままでは表せない数（±2^53 を超える数）があります。文字列にして書いてください。`,
+            forbidden: `${at}に使えない文字（制御文字・見えない文字。\\u の書き方も含む）があります。`,
+            depth: `${at}の入れ子が深すぎます（${LOG_DEPTH_MAX} 段まで）。`,
+            values: `応答ログの値（鍵・文字列・数・オブジェクトなど）は、合わせて ${LOG_VALUES_MAX.toLocaleString("ja-JP")} 個までです（${parsedLog.line} 行目で超えました）。`,
+          }[parsedLog.reason],
         );
       }
-      // 書き直すと長くなることがある（1e15 は 1000000000000000 になる）ので、保存する形でも測る
-      if (byteLength(parsedLog.json) > LOG_MAX_BYTES)
+      // 書き直すと長くなることがある（1e15 は 1000000000000000 になる）ので、保存する形でも測る。
+      // 前後の [ ] の 2 バイトは数えない（改行はカンマになるので、ほかは同じ大きさ）
+      if (byteLength(parsedLog.json) - 2 > LOG_MAX_BYTES)
         return fail(
           "応答ログは、書き直した形（数を 1e15 ではなく 1000000000000000 と書く形）でも 256 KB までです。",
         );
-      const hidden = firstForbiddenLogLine(lines);
-      if (hidden !== null) {
-        return fail(
-          `応答ログの ${hidden} 行目に使えない文字（制御文字・見えない文字。\\u の書き方も含む）があります。`,
-        );
-      }
 
       const parsedClaims = parseClaims(args.claims);
       if (!parsedClaims.ok) return fail(parsedClaims.error);

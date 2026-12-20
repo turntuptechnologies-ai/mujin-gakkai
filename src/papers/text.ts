@@ -36,44 +36,11 @@ export function hasForbidden(
   { strict = false }: { strict?: boolean } = {},
 ): boolean {
   if (!text.isWellFormed()) return true;
-  if (strict) return FORBIDDEN.test(text);
+  // 使えない文字が 1 つも無ければ、例外を除く手間はいらない（短い文字列を多く確かめる応答ログのため）
+  if (!FORBIDDEN.test(text)) return false;
+  if (strict) return true;
   // 置ける場所にある例外だけを、元の文字列から 1 回で除いてから確かめる
   return FORBIDDEN.test(text.replace(ALLOWED, ""));
-}
-
-/**
- * JSON の文字列の書き方（\uXXXX、\n など）をほどく。JSON.parse に頼らない
- * （同じキーが 2 回あると、JSON.parse は前の値を捨てて確かめられないため）
- */
-export function unescapeJsonText(line: string): string {
-  return line.replace(/\\(u[0-9a-fA-F]{4}|.)/gs, (_, e: string) =>
-    e.length === 5
-      ? String.fromCharCode(Number.parseInt(e.slice(1), 16))
-      : ((
-          { n: "\n", t: "\t", r: "\n", b: "\b", f: "\f" } as Record<
-            string,
-            string
-          >
-        )[e] ?? e),
-  );
-}
-
-/** JSON の文字列（キーと値）。JSON.parse に頼らず取り出す（同じキーが 2 回あっても全部見る） */
-const JSON_STRING = /"((?:[^"\\]|\\.)*)"/gs;
-
-/**
- * 応答ログの行のうち、使えない文字があるものの最初の行番号（1 から）。
- * 書いたままの行と、行の中の文字列を 1 つずつほどいたもの（文字列の端を端として）を確かめる
- */
-export function firstForbiddenLogLine(lines: string[]): number | null {
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-    if (hasForbidden(line)) return i + 1;
-    for (const m of line.matchAll(JSON_STRING)) {
-      if (hasForbidden(unescapeJsonText(m[1] ?? ""))) return i + 1;
-    }
-  }
-  return null;
 }
 
 export const CHARS_PER_PAGE = 2000;
@@ -123,42 +90,90 @@ export function textError(
   return null;
 }
 
+/** 応答ログの 1 行の入れ子の深さの上限（深すぎる行で、確かめる処理があふれないように） */
+export const LOG_DEPTH_MAX = 32;
+/**
+ * 応答ログ全体の値（オブジェクト・配列・鍵・文字列・数など）の数の上限。読む・確かめる・式を当てる
+ * 手間は値の数で増えるので、Worker の CPU（1 リクエスト 10 ms）に収めるため
+ */
+export const LOG_VALUES_MAX = 30_000;
+
 export type LogParse =
   | { ok: true; rows: Record<string, unknown>[]; json: string }
-  | { ok: false; line: number; reason: "object" | "number" };
+  | {
+      ok: false;
+      line: number;
+      reason: "object" | "number" | "forbidden" | "depth" | "values";
+    };
 
-function exactNumbers(x: unknown): boolean {
+type LogProblem = "number" | "forbidden" | "depth" | "values";
+
+/**
+ * JSON.parse で読んだ値を 1 回たどって確かめる。保存するのは読んだ値を書き直したものなので、
+ * 読んだ値（鍵と文字列）を確かめれば、保存するものを全部見たことになる
+ * （同じ鍵で捨てた値は保存しない）
+ */
+function logProblem(
+  x: unknown,
+  depth: number,
+  count: { n: number },
+): LogProblem | null {
+  if (++count.n > LOG_VALUES_MAX) return "values";
   if (typeof x === "number") {
-    // ±2^53 を超える数（1e999 の無限大や、桁が落ちる整数）は、書いた値とずれる。小数はこの範囲に収まる
-    return Number.isFinite(x) && Math.abs(x) <= Number.MAX_SAFE_INTEGER;
+    // ±2^53 を超える数（1e999 の無限大や、桁が落ちる整数）は断る。範囲の中の小数は、倍精度に丸めて保存する
+    return Number.isFinite(x) && Math.abs(x) <= Number.MAX_SAFE_INTEGER
+      ? null
+      : "number";
   }
-  if (Array.isArray(x)) return x.every(exactNumbers);
-  if (typeof x === "object" && x !== null)
-    return Object.values(x).every(exactNumbers);
-  return true;
+  if (typeof x === "string")
+    // 文字列の中の \r は改行として扱う（\r\n で書いた応答をそのまま通すため。M4a と同じ）
+    return hasForbidden(x.includes("\r") ? x.replaceAll("\r", "\n") : x)
+      ? "forbidden"
+      : null;
+  if (typeof x !== "object" || x === null) return null;
+  if (depth >= LOG_DEPTH_MAX) return "depth";
+  if (Array.isArray(x)) {
+    for (const v of x) {
+      const p = logProblem(v, depth + 1, count);
+      if (p) return p;
+    }
+    return null;
+  }
+  for (const [k, v] of Object.entries(x)) {
+    if (++count.n > LOG_VALUES_MAX) return "values";
+    if (hasForbidden(k)) return "forbidden";
+    const p = logProblem(v, depth + 1, count);
+    if (p) return p;
+  }
+  return null;
 }
 
 /**
- * 応答ログの各行を JSON のオブジェクトとして読み、書き直した形（同じ鍵は後の値の 1 つ、数は JavaScript の表し方）
- * の JSON の配列にする。見せるログと式を当てるログを同じものにするため（#27 の最終チェック）
+ * 応答ログの各行を JSON のオブジェクトとして読んで確かめ、書き直した形（同じ鍵は後の値の 1 つ、
+ * 数は JavaScript の表し方）の JSON の配列にする。見せるログと式を当てるログを同じものにするため（#27）
  */
 export function parseLogLines(lines: string[]): LogParse {
   const rows: Record<string, unknown>[] = [];
   const out: string[] = [];
+  const count = { n: 0 };
   for (const [i, line] of lines.entries()) {
+    const fail = (reason: LogProblem | "object"): LogParse => ({
+      ok: false,
+      line: i + 1,
+      reason,
+    });
     let row: unknown;
-    let text: string;
     try {
       row = JSON.parse(line);
-      text = JSON.stringify(row);
     } catch {
-      return { ok: false, line: i + 1, reason: "object" };
+      return fail("object");
     }
     if (typeof row !== "object" || row === null || Array.isArray(row))
-      return { ok: false, line: i + 1, reason: "object" };
-    if (!exactNumbers(row)) return { ok: false, line: i + 1, reason: "number" };
+      return fail("object");
+    const problem = logProblem(row, 0, count);
+    if (problem) return fail(problem);
     rows.push(row as Record<string, unknown>);
-    out.push(text);
+    out.push(JSON.stringify(row));
   }
   return { ok: true, rows, json: `[${out.join(",")}]` };
 }
