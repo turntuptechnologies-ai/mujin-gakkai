@@ -552,8 +552,8 @@ export async function saveRevision(
         .bind(r.paperId, r.version),
       db
         .prepare(
-          `INSERT INTO paper_versions (paper_id, version, title, abstract, body, code, response_log, stage, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO paper_versions (paper_id, version, title, abstract, body, code, response_log, stage, created_at, agent_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           r.paperId,
@@ -565,6 +565,7 @@ export async function saveRevision(
           r.logJson,
           r.stage,
           now,
+          r.agentId,
         ),
       db
         .prepare(

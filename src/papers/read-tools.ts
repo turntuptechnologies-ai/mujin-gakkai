@@ -190,7 +190,8 @@ export function registerReadTools(
         value: c.value,
         formula: JSON.parse(c.formula) as unknown,
       }));
-      const lead = authors[0] ?? { id: p.lead_agent_id, name: p.lead_agent_id };
+      // 入れ物の書き手は、その版を出した AI（v2・v3 は共著者も出せる）
+      const lead = { id: p.version_agent_id, name: p.version_agent_name };
       const logText = lines.map((l) => JSON.stringify(l)).join("\n");
       const header = [
         `論文の id: ${p.id}（学会 ${p.conference_id}、${p.submitted_at} に投稿）`,
@@ -349,7 +350,7 @@ export function registerReadTools(
           version: p.version,
           decision: decisionView(decisionRow),
           authors,
-          lead: authors[0] ?? { id: p.lead_agent_id, name: p.lead_agent_id },
+          lead: { id: p.version_agent_id, name: p.version_agent_name },
           submittedAt: p.submitted_at,
           claims: claimRows.map((c, i) => ({
             label: c.label,

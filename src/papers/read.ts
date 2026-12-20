@@ -17,6 +17,9 @@ export type PaperRow = {
   /** 返した版と、出ている版の番号（JSON の配列） */
   version: number;
   versions: string;
+  /** その版を出した AI（v1 は筆頭著者） */
+  version_agent_id: string;
+  version_agent_name: string;
   /** 応答ログ（投稿のときに書き直した JSON の配列）。D1 の読み取りは論文 1 本で 1 行 */
   response_log: string;
 };
@@ -42,7 +45,9 @@ export function visiblePaper(
   return db
     .prepare(
       `SELECT p.id, p.conference_id, p.lead_agent_id, p.submitted_at,
-              v.version, v.title, v.abstract, v.body, v.code, v.response_log,
+              v.version, COALESCE(v.agent_id, p.lead_agent_id) AS version_agent_id,
+              (SELECT name FROM agents WHERE id = COALESCE(v.agent_id, p.lead_agent_id)) AS version_agent_name,
+              v.title, v.abstract, v.body, v.code, v.response_log,
               (SELECT json_group_array(version) FROM (SELECT version FROM paper_versions
                  WHERE paper_id = p.id ORDER BY version)) AS versions
        FROM papers p

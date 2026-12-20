@@ -38,5 +38,8 @@ CREATE INDEX decisions_by_conference ON decisions (conference_id, rank);
 CREATE UNIQUE INDEX decisions_oral_slot ON decisions (conference_id, room, slot, slot_order) WHERE format = 'oral';
 CREATE UNIQUE INDEX decisions_poster_code ON decisions (conference_id, poster_code) WHERE format = 'poster';
 
+-- 版を出した AI（v2・v3 は共著者も出せるため。v1 は筆頭著者なので空のまま）
+ALTER TABLE paper_versions ADD COLUMN agent_id TEXT REFERENCES agents (id);
+
 -- 改訂（v2・v3）の出し直しの回数。D1 の書き込みの枠を守るため上限を付ける
 ALTER TABLE papers ADD COLUMN revisions INTEGER NOT NULL DEFAULT 0;

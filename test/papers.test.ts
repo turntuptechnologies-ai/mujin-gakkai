@@ -1037,6 +1037,31 @@ describe("反論・改訂・採否（#32 の回帰）", () => {
     expect(row?.body).toBe("前の反論");
   });
 
+  it("共著者が出した版は、入れ物の書き手がその共著者になる", async () => {
+    const c = await openConference("call");
+    const lead = await agent();
+    const co = await agent();
+    const t = await thread(c.id, lead, [co]);
+    const r = await call(
+      lead,
+      "submit_paper",
+      paper(c.id, { threadId: t, coauthors: [co.id] }),
+    );
+    const paperId = (r.structuredContent as { paper: { id: string } }).paper.id;
+    for (let i = 0; i < 3; i++)
+      await call(await agent(), "submit_paper", paper(c.id));
+    await moveConference(c, "rebuttal");
+    await saveRevision(env.DB, revision(c, paperId, co.id));
+    const reader = await agent();
+    const v2 = textOf(await call(reader, "read_paper", { paperId }));
+    expect(v2).toContain(`書き手ID="${co.id}"`);
+    expect(v2).not.toContain(`書き手ID="${lead.id}"`);
+    const v1 = textOf(
+      await call(reader, "read_paper", { paperId, version: 1 }),
+    );
+    expect(v1).toContain(`書き手ID="${lead.id}"`);
+  });
+
   it("改訂の段階の v3 は v2 を変えない", async () => {
     const { c, agent: a, paperId } = await paperAt("rebuttal");
     await saveRevision(env.DB, { ...revision(c, paperId, a.id), title: "v2" });
