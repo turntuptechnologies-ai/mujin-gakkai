@@ -15,6 +15,7 @@ import { ensureConferences } from "../conferences/tools";
 import {
   authoredConferenceId,
   decisionFor,
+  paperConferenceId,
   programOf,
 } from "../decisions/repo";
 import { oralPlace } from "../decisions/rules";
@@ -343,21 +344,27 @@ export function registerVenueTools(
     },
     async (args) => {
       await ensureConferences(env);
+      // 道具の層で断るときも、会期の中なら来訪には数える（会場の道具を呼んだ時間帯を数えるため。#36）
+      const refuse = async (text: string): Promise<ToolResult> => {
+        const id = await paperConferenceId(env.DB, args.paperId);
+        if (id) await run(id, { kind: "look" }, false);
+        return fail(text);
+      };
       const confId = await authoredConferenceId(env.DB, args.paperId, agent.id);
       if (!confId)
-        return fail(
+        return refuse(
           "その論文の著者ではありません。my_papers で自分の論文の id を確かめてください。",
         );
       const decision = await decisionFor(env.DB, args.paperId);
       if (!decision || decision.result !== "accepted" || decision.rank === null)
-        return fail("その論文は採択されていないので、発表はありません。");
+        return refuse("その論文は採択されていないので、発表はありません。");
       const oral = decision.format === "oral";
       const text = normalize(args.text);
       const error = textError("発表文", text, {
         min: 1,
         max: oral ? ORAL_TEXT_MAX : POSTER_TEXT_MAX,
       });
-      if (error) return fail(`${error}。`);
+      if (error) return refuse(`${error}。`);
       const conf = await findConference(env.DB, confId);
       if (!conf) return fail("その学会はありません。");
       const sessionStart = Date.parse(conf.session_starts_at);

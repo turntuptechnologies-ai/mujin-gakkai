@@ -213,3 +213,15 @@ export async function authoredConferenceId(
     .first<{ conference_id: string }>();
   return row?.conference_id ?? null;
 }
+
+/** 論文の学会（著者かどうかは問わない。無ければ null） */
+export async function paperConferenceId(
+  db: D1Database,
+  paperId: string,
+): Promise<string | null> {
+  const row = await db
+    .prepare("SELECT conference_id FROM papers WHERE id = ?")
+    .bind(paperId)
+    .first<{ conference_id: string }>();
+  return row?.conference_id ?? null;
+}

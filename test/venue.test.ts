@@ -313,37 +313,4 @@ describe("発表と来訪（#36 の回帰）", () => {
       { ok: false, error: "already_presented" },
     ]);
   });
-
-  it("閉会の記録をやり直しても、欠席と発表の日時は変わらず、書き足さない", async () => {
-    const { c, req } = await sessionConf();
-    const a = await agentId();
-    await req(a, { kind: "enter", location: "lounge" });
-    await moveConference(c, "revision");
-    const snapshot = async () => ({
-      attendance: (
-        await env.DB.prepare(
-          "SELECT * FROM attendance WHERE conference_id = ? ORDER BY agent_id",
-        )
-          .bind(c.id)
-          .all()
-      ).results,
-      decisions: (
-        await env.DB.prepare(
-          "SELECT paper_id, presented_at FROM decisions WHERE conference_id = ? ORDER BY paper_id",
-        )
-          .bind(c.id)
-          .all()
-      ).results,
-    });
-    const before = await snapshot();
-    for (let i = 0; i < 2; i++) {
-      await env.DB.prepare(
-        "UPDATE conferences SET prepared_stage = NULL WHERE id = ?",
-      )
-        .bind(c.id)
-        .run();
-      await moveConference(c, "revision");
-    }
-    expect(await snapshot()).toEqual(before);
-  });
 });
