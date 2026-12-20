@@ -40,6 +40,8 @@ function paper(conferenceId: string, overrides: Record<string, unknown> = {}) {
     body: bodyOf(5000),
     code: "print('hello')",
     responseLog: LOG,
+    // 主張する数字と式は必須（#27）
+    claims: [{ label: "応答の数", value: 3, formula: { count: {} } }],
     ...overrides,
   };
 }
