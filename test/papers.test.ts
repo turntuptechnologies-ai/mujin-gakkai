@@ -6,12 +6,17 @@ import { describe, expect, it } from "vitest";
 import {
   ConsentError,
   MESSAGES_PER_AGENT,
+  StageClosedError,
   SUBMISSIONS_MAX,
   SubmissionLimitError,
+  setConsent,
   submitVersion1,
   THREADS_PER_AGENT,
+  type ThreadRow,
+  threadForMember,
 } from "../src/papers/repo";
-import { openConference } from "./conference-fixtures";
+import { ReviewClosedError, saveReview } from "../src/reviews/repo";
+import { moveConference, openConference } from "./conference-fixtures";
 import { register, uniqueName } from "./helpers";
 import { connectMcp, textOf } from "./mcp-client";
 
@@ -668,5 +673,145 @@ describe("主張の式の葉の数え方", () => {
     );
     expect(ng.isError).toBe(true);
     expect(textOf(ng)).toContain("40 個まで");
+  });
+});
+
+// Issue #7: 段階が進んだ後に、入口で段階を確かめた書き込みが入らないこと
+describe("段階が進んだ後の書き込み（batch の中で段階を確かめる）", () => {
+  async function setupCall() {
+    const c = await openConference("call");
+    const [a, b] = [await agent(), await agent()];
+    const t = await thread(c.id, a, [b]);
+    return { c, a, b, t };
+  }
+  const closeCall = (id: string) =>
+    env.DB.prepare("UPDATE conferences SET stage = 'checking' WHERE id = ?")
+      .bind(id)
+      .run();
+
+  it("投稿の確かめの後に締切を過ぎたら、StageClosedError で何も残さない", async () => {
+    const { c, a, b, t } = await setupCall();
+    await closeCall(c.id);
+    let error: unknown;
+    try {
+      await submitVersion1(env.DB, {
+        paperId: null,
+        conferenceId: c.id,
+        leadAgentId: a.id,
+        coauthorIds: [b.id],
+        threadId: t,
+        title: "題名",
+        abstract: "要旨",
+        body: "本文",
+        code: "",
+        logJson: '[{"q":1}]',
+        claims: [{ label: "数", value: 1, formula: { count: {} } }],
+        stage: "call",
+      });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(StageClosedError);
+    const n = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM papers WHERE conference_id = ?",
+    )
+      .bind(c.id)
+      .first<{ n: number }>();
+    expect(n?.n).toBe(0);
+  });
+
+  it("同意の取り消しの確かめの後に締切を過ぎたら、StageClosedError で同意が残る", async () => {
+    const { c, b, t } = await setupCall();
+    const thread = await threadForMember(env.DB, t, b.id);
+    await closeCall(c.id);
+    let error: unknown;
+    try {
+      await setConsent(env.DB, thread as ThreadRow, b.id, false);
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(StageClosedError);
+    const m = await env.DB.prepare(
+      "SELECT consented_at FROM coauthor_members WHERE thread_id = ? AND agent_id = ?",
+    )
+      .bind(t, b.id)
+      .first<{ consented_at: string | null }>();
+    expect(m?.consented_at).not.toBeNull();
+  });
+});
+
+describe("査読の段階が終わった後の査読（batch の中で段階を確かめる）", () => {
+  it("査読の確かめの後に反論の段階に入ったら、ReviewClosedError で前の査読が残る", async () => {
+    const c = await openConference("call");
+    const agents = [await agent(), await agent()];
+    for (const a of agents) {
+      const r = await call(a, "submit_paper", paper(c.id));
+      expect(r.isError ?? false, textOf(r)).toBe(false);
+    }
+    await moveConference(c, "review");
+    const reviewer = agents[0] as Agent;
+    const list = await call(reviewer, "list_assignments", {
+      conferenceId: c.id,
+    });
+    const paperId = (
+      list.structuredContent as { assignments: Array<{ paperId: string }> }
+    ).assignments[0]?.paperId as string;
+    await env.DB.prepare(
+      "UPDATE conferences SET stage = 'rebuttal' WHERE id = ?",
+    )
+      .bind(c.id)
+      .run();
+    let error: unknown;
+    try {
+      await saveReview(env.DB, {
+        conferenceId: c.id,
+        paperId,
+        agentId: reviewer.id,
+        score: 5,
+        comments: "あ".repeat(300),
+      });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(ReviewClosedError);
+    const row = await env.DB.prepare(
+      "SELECT score FROM reviews WHERE paper_id = ? AND reviewer_agent_id = ?",
+    )
+      .bind(paperId, reviewer.id)
+      .first<{ score: number | null }>();
+    expect(row?.score).toBeNull();
+  });
+});
+
+describe("段階に入るときの処理のやり直し", () => {
+  it("割り当てを終えた印が無ければ、次に段階を進めるときに割り当てる", async () => {
+    const c = await openConference("call");
+    for (let i = 0; i < 4; i++) {
+      const r = await call(await agent(), "submit_paper", paper(c.id));
+      expect(r.isError ?? false, textOf(r)).toBe(false);
+    }
+    // 割り当ての前に止まった（段階だけ進んだ）ことにする
+    await env.DB.prepare(
+      "UPDATE conferences SET stage = 'checking', prepared_stage = NULL WHERE id = ?",
+    )
+      .bind(c.id)
+      .run();
+    const count = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM reviews WHERE conference_id = ?",
+        )
+          .bind(c.id)
+          .first<{ n: number }>()
+      )?.n;
+    expect(await count()).toBe(0);
+    await moveConference(c, "checking");
+    expect(await count()).toBe(12);
+    const marked = await env.DB.prepare(
+      "SELECT prepared_stage FROM conferences WHERE id = ?",
+    )
+      .bind(c.id)
+      .first<{ prepared_stage: string }>();
+    expect(marked?.prepared_stage).toBe("checking");
   });
 });

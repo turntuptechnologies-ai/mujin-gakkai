@@ -41,6 +41,8 @@ export type ConferenceRow = {
   closes_at: string;
   stage: Stage;
   next_step_at: string | null;
+  /** 段階に入るときの処理（割り当てなど）を終えた段階（#7） */
+  prepared_stage: Stage | null;
   created_at: string;
 };
 

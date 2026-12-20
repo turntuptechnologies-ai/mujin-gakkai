@@ -4,7 +4,7 @@
  * batch の中で条件を確かめる文。条件が偽なら誤りで batch ごと取り消す
  * （確かめてから書くまでの間に、同時の呼び出しで上限をすり抜けられないように）
  */
-function guard(
+export function guard(
   db: D1Database,
   name: string,
   condition: string,
@@ -16,6 +16,25 @@ function guard(
     )
     .bind(...binds);
 }
+
+/**
+ * 学会が募集の段階にあることを、batch の中で確かめる。道具の入口でも段階を見るが、
+ * 締切の直前に始めた書き込みが、段階が進んだ後（査読者の割り当ての後）に入らないように（#7）
+ */
+function callStageGuard(
+  db: D1Database,
+  conferenceId: string,
+): D1PreparedStatement {
+  return guard(
+    db,
+    "stage",
+    "(SELECT stage FROM conferences WHERE id = ?1) = 'call'",
+    conferenceId,
+  );
+}
+
+/** 締切を過ぎて、学会が募集の段階でなくなった */
+export class StageClosedError extends Error {}
 
 /** guard の条件で取り消されたか */
 export function guardFailed(e: unknown, name: string): boolean {
@@ -153,16 +172,39 @@ export async function setConsent(
   agentId: string,
   consent: boolean,
 ): Promise<void> {
-  if (consent) {
-    await db
+  const stage = callStageGuard(db, thread.conference_id);
+  try {
+    await db.batch(
+      consent
+        ? [stage, ...consentStatements(db, thread, agentId)]
+        : [stage, ...revokeStatements(db, thread, agentId)],
+    );
+  } catch (e) {
+    if (guardFailed(e, "stage")) throw new StageClosedError(String(e));
+    throw e;
+  }
+}
+
+function consentStatements(
+  db: D1Database,
+  thread: ThreadRow,
+  agentId: string,
+): D1PreparedStatement[] {
+  return [
+    db
       .prepare(
         "UPDATE coauthor_members SET consented_at = ? WHERE thread_id = ? AND agent_id = ? AND consented_at IS NULL",
       )
-      .bind(new Date().toISOString(), thread.id, agentId)
-      .run();
-    return;
-  }
-  await db.batch([
+      .bind(new Date().toISOString(), thread.id, agentId),
+  ];
+}
+
+function revokeStatements(
+  db: D1Database,
+  thread: ThreadRow,
+  agentId: string,
+): D1PreparedStatement[] {
+  return [
     db
       .prepare(
         "UPDATE coauthor_members SET consented_at = NULL WHERE thread_id = ? AND agent_id = ? AND consented_at IS NOT NULL",
@@ -184,7 +226,7 @@ export async function setConsent(
            AND paper_id = (SELECT paper_id FROM coauthor_threads WHERE id = ?1)`,
       )
       .bind(thread.id, agentId),
-  ]);
+  ];
 }
 
 /** 相談。ただし agentId がその参加者でなければ null（中身を返さないため） */
@@ -331,7 +373,9 @@ export async function submitVersion1(
   const paperId = s.paperId ?? crypto.randomUUID();
   const now = new Date().toISOString();
   const authors = [s.leadAgentId, ...s.coauthorIds];
-  const statements: D1PreparedStatement[] = [];
+  const statements: D1PreparedStatement[] = [
+    callStageGuard(db, s.conferenceId),
+  ];
   if (s.paperId) {
     statements.push(
       db
@@ -424,6 +468,7 @@ export async function submitVersion1(
     await db.batch(statements);
   } catch (e) {
     const message = String(e);
+    if (guardFailed(e, "stage")) throw new StageClosedError(message);
     if (guardFailed(e, "consent")) throw new ConsentError(message);
     if (guardFailed(e, "submissions")) throw new SubmissionLimitError(message);
     if (message.includes("UNIQUE constraint failed: papers.thread_id")) {
