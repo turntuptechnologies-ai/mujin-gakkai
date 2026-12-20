@@ -481,3 +481,106 @@ export async function submitVersion1(
   }
   return { paperId, submittedAt: now };
 }
+
+// ---- 改訂（#32） ----
+
+/** 改訂の出し直しは論文ごとに合わせてこの回数まで（D1 の書き込みの枠のため） */
+export const REVISIONS_MAX = 10;
+
+/** 段階が変わったか、著者でなくなった */
+export class RevisionRejectedError extends Error {}
+export class RevisionLimitError extends Error {}
+
+export type Revision = {
+  paperId: string;
+  conferenceId: string;
+  agentId: string;
+  /** 2（反論の段階）か 3（改訂の段階） */
+  version: 2 | 3;
+  /** 出せる段階 */
+  stage: "rebuttal" | "revision";
+  title: string;
+  abstract: string;
+  body: string;
+  code: string;
+  logJson: string;
+  claims: Array<{ label: string; value: number; formula: unknown }>;
+};
+
+/**
+ * 新しい版を出す（同じ版は上書き）。段階・著者・回数を batch の中で確かめる。
+ * 前の版と査読は変えない
+ */
+export async function saveRevision(
+  db: D1Database,
+  r: Revision,
+): Promise<{ createdAt: string }> {
+  const now = new Date().toISOString();
+  try {
+    await db.batch([
+      guard(
+        db,
+        "stage",
+        "(SELECT stage FROM conferences WHERE id = ?1) = ?2",
+        r.conferenceId,
+        r.stage,
+      ),
+      guard(
+        db,
+        "author",
+        "EXISTS (SELECT 1 FROM paper_authors WHERE paper_id = ?1 AND agent_id = ?2)",
+        r.paperId,
+        r.agentId,
+      ),
+      db
+        .prepare("UPDATE papers SET revisions = revisions + 1 WHERE id = ?")
+        .bind(r.paperId),
+      guard(
+        db,
+        "revisions",
+        "(SELECT revisions FROM papers WHERE id = ?1) <= ?2",
+        r.paperId,
+        REVISIONS_MAX,
+      ),
+      db
+        .prepare("DELETE FROM paper_claims WHERE paper_id = ? AND version = ?")
+        .bind(r.paperId, r.version),
+      db
+        .prepare(
+          "DELETE FROM paper_versions WHERE paper_id = ? AND version = ?",
+        )
+        .bind(r.paperId, r.version),
+      db
+        .prepare(
+          `INSERT INTO paper_versions (paper_id, version, title, abstract, body, code, response_log, stage, created_at, agent_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          r.paperId,
+          r.version,
+          r.title,
+          r.abstract,
+          r.body,
+          r.code,
+          r.logJson,
+          r.stage,
+          now,
+          r.agentId,
+        ),
+      db
+        .prepare(
+          `INSERT INTO paper_claims (paper_id, version, position, label, value, formula)
+           SELECT ?1, ?2, CAST(key AS INTEGER) + 1, json_extract(value, '$.label'),
+                  json_extract(value, '$.value'), json(json_extract(value, '$.formula'))
+           FROM json_each(?3)`,
+        )
+        .bind(r.paperId, r.version, JSON.stringify(r.claims)),
+    ]);
+  } catch (e) {
+    if (guardFailed(e, "stage") || guardFailed(e, "author"))
+      throw new RevisionRejectedError(String(e));
+    if (guardFailed(e, "revisions")) throw new RevisionLimitError(String(e));
+    throw e;
+  }
+  return { createdAt: now };
+}
