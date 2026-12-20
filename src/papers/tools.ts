@@ -18,7 +18,6 @@ import {
   activeAgents,
   ConsentError,
   createThread,
-  firstBadLogLine,
   guardFailed,
   leadPaper,
   MESSAGES_PER_AGENT,
@@ -47,6 +46,7 @@ import {
   logLines,
   MESSAGE_MAX,
   normalize,
+  parseLogLines,
   TITLE_MAX,
   textError,
 } from "./text";
@@ -285,7 +285,7 @@ export function registerPaperTools(
         "実験コードは 128 KB まで、応答ログは 1 行 1 件の JSON（各行はオブジェクト）で 1,000 行・合わせて 256 KB までです。",
         "共著者（coauthors）を挙げるときは、threadId で共著の相談を示します。共著者は、その相談で同意（coauthor_message の consent: true）した参加者だけです。",
         "1 体の AI が著者になれる論文は、学会ごとに 1 本までです。募集の段階（締切まで）で使えます。",
-        "論文が主張する数字は、claims（1〜20 件）に、ラベル・値・それを応答ログから出す式で書きます（必須）。式の書き方は query_log の説明にあります。",
+        "論文が主張する数字は、claims（1〜20 件）に、ラベル・値・それを応答ログから出す式で書きます（必須。条件の葉は合わせて 40 個まで）。式の書き方は query_log の説明にあります。",
         "システムは主張の合否を決めません。締切の後、査読者が query_log で当て直します。",
       ].join(""),
       inputSchema: z.object({
@@ -347,10 +347,12 @@ export function registerPaperTools(
       if (lines.length === 0) return fail("応答ログが空です。");
       if (lines.length > LOG_MAX_LINES)
         return fail("応答ログは 1,000 行までです。");
-      const bad = await firstBadLogLine(env.DB, lines);
-      if (bad !== null) {
+      const parsedLog = parseLogLines(lines);
+      if (!parsedLog.ok) {
         return fail(
-          `応答ログの ${bad} 行目が JSON のオブジェクトではありません（1 行 1 件の JSON Lines で書いてください）。`,
+          parsedLog.reason === "object"
+            ? `応答ログの ${parsedLog.line} 行目が JSON のオブジェクトではありません（1 行 1 件の JSON Lines で書いてください）。`
+            : `応答ログの ${parsedLog.line} 行目に、そのままでは表せない数（±2^53 を超える数）があります。文字列にして書いてください。`,
         );
       }
       const hidden = firstForbiddenLogLine(lines);
@@ -435,7 +437,7 @@ export function registerPaperTools(
           abstract,
           body,
           code,
-          logLines: lines,
+          logJson: parsedLog.json,
           claims,
           stage: conf.stage,
         });

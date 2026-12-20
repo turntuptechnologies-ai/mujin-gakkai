@@ -1,5 +1,6 @@
 // 限られた式: 応答ログに当てる集計（Issue #27 の設計、#14 の決め直し）。
-// 式は JSON で受け取り、決まった形だけを通す。SQL は決まった部品だけで組み、名前と値はバインドで渡す
+// 式は JSON で受け取り、決まった形だけを通す。計算は Worker で、投稿のときにそろえたログに当てる
+// （D1 の json_each で当てると、ログの 1 行ごとに読み取りの行数を数えるため。#27 の最終チェック）
 
 export const LEAVES_MAX = 10;
 export const DEPTH_MAX = 3;
@@ -185,124 +186,147 @@ function strip<T extends Record<string, unknown>>(x: T): T {
   return x;
 }
 
-/** JSON の名前の道（$."a"."b"）。名前は英数字と _ だけなので、引用符で囲めば安全 */
-export function jsonPath(field: string): string {
-  return `$${field
-    .split(".")
-    .map((s) => `."${s}"`)
-    .join("")}`;
-}
+type Getter = (row: unknown) => unknown;
+type Test = (row: unknown) => boolean;
 
-type Sql = { sql: string; params: unknown[] };
-
-/** 条件を、0 か 1 にしかならない SQL の式にする（NULL を作らないので not が素直に効く） */
-function conditionSql(c: Condition, params: unknown[]): string {
-  if ("all" in c)
-    return `(${c.all.map((x) => conditionSql(x, params)).join(" AND ")})`;
-  if ("any" in c)
-    return `(${c.any.map((x) => conditionSql(x, params)).join(" OR ")})`;
-  if ("not" in c) return `(NOT ${conditionSql(c.not, params)})`;
-  const path = jsonPath(c.field);
-  const type = () => {
-    params.push(path);
-    return "json_type(r.value, ?)";
-  };
-  const extract = () => {
-    params.push(path);
-    return "json_extract(r.value, ?)";
-  };
-  const isNumber = () => `${type()} IN ('integer', 'real')`;
-  const eq = (value: Scalar): string => {
-    if (value === null) return `(${type()} IS 'null')`;
-    if (typeof value === "boolean")
-      return `(${type()} IS '${value ? "true" : "false"}')`;
-    if (typeof value === "number") {
-      const left = isNumber();
-      const right = extract();
-      params.push(value);
-      return `COALESCE((${left} AND ${right} = ?), 0)`;
+/** field の値を取る関数。無ければ undefined。たどるのはオブジェクトの自分の鍵だけ */
+export function fieldGetter(field: string): Getter {
+  const keys = field.split(".");
+  return (row) => {
+    let x: unknown = row;
+    for (const key of keys) {
+      if (!isObject(x) || !Object.hasOwn(x, key)) return undefined;
+      x = x[key];
     }
-    const left = type();
-    const right = extract();
-    params.push(value);
-    return `COALESCE((${left} IS 'text' AND ${right} = ?), 0)`;
+    return x;
   };
-  if ("exists" in c) return `(${type()} IS ${c.exists ? "NOT " : ""}NULL)`;
-  if ("eq" in c) return eq(c.eq);
-  if ("ne" in c) return `(NOT ${eq(c.ne)})`;
-  const [op, value] =
-    "lt" in c
-      ? ["<", c.lt]
-      : "le" in c
-        ? ["<=", c.le]
-        : "gt" in c
-          ? [">", c.gt]
-          : [">=", (c as { ge: number }).ge];
-  const left = isNumber();
-  const right = extract();
-  params.push(value);
-  return `COALESCE((${left} AND ${right} ${op} ?), 0)`;
 }
-
-const FROM = `FROM paper_versions v, json_each(v.response_log) AS r
-  WHERE v.paper_id = ? AND v.version = 1`;
 
 /**
- * 式を、論文の版 1 の応答ログに当てる SQL にする。
- * 結果の列は value（値。対象が無ければ NULL）と rows（対象になった行の数。件数はログの全行、
- * 割合は of に合う行、平均などは where に合い field が数の行）
+ * 条件を、行に当てる関数にする（名前の道を先に分けておく。1,000 行に 20 の式を当てても
+ * Worker の CPU の枠に収めるため）。比べるときは型も見る（true と 1、"1" と 1 は別物）。
+ * field が無いときの比べは偽（not をかけると真）
  */
-export function formulaSql(f: Formula, paperId: string): Sql {
-  const params: unknown[] = [];
-  if ("count" in f) {
-    // rows はログの全行（条件は、数える行を選ぶだけ）
-    const hit = f.count.where ? conditionSql(f.count.where, params) : "1";
-    params.push(paperId);
-    return {
-      sql: `SELECT COALESCE(SUM(hit), 0) AS value, COUNT(*) AS rows
-        FROM (SELECT ${hit} AS hit ${FROM})`,
-      params,
+export function compileCondition(c: Condition): Test {
+  if ("all" in c) {
+    const parts = c.all.map(compileCondition);
+    return (row) => parts.every((t) => t(row));
+  }
+  if ("any" in c) {
+    const parts = c.any.map(compileCondition);
+    return (row) => parts.some((t) => t(row));
+  }
+  if ("not" in c) {
+    const inner = compileCondition(c.not);
+    return (row) => !inner(row);
+  }
+  const get = fieldGetter(c.field);
+  if ("exists" in c) {
+    const want = c.exists;
+    return (row) => (get(row) !== undefined) === want;
+  }
+  if ("eq" in c) {
+    const want = c.eq;
+    return (row) => get(row) === want;
+  }
+  if ("ne" in c) {
+    const want = c.ne;
+    return (row) => get(row) !== want;
+  }
+  const num =
+    (test: (v: number) => boolean): Test =>
+    (row) => {
+      const v = get(row);
+      return typeof v === "number" && test(v);
     };
+  if ("lt" in c) {
+    const k = c.lt;
+    return num((v) => v < k);
+  }
+  if ("le" in c) {
+    const k = c.le;
+    return num((v) => v <= k);
+  }
+  if ("gt" in c) {
+    const k = c.gt;
+    return num((v) => v > k);
+  }
+  const k = (c as { ge: number }).ge;
+  return num((v) => v >= k);
+}
+
+/**
+ * 式を応答ログに当てる。value は値（対象が無ければ null）、rows は対象になった行の数
+ * （件数はログの全行、割合は of に合う行、平均などは where に合い field が数の行）
+ */
+export function evaluateFormula(f: Formula, log: unknown[]): FormulaResult {
+  const always: Test = () => true;
+  const test = (c: Condition | undefined) => (c ? compileCondition(c) : always);
+  if ("count" in f) {
+    const where = test(f.count.where);
+    let hits = 0;
+    for (const r of log) if (where(r)) hits++;
+    return { value: hits, rows: log.length };
   }
   if ("ratio" in f) {
-    const hit = f.ratio.where ? conditionSql(f.ratio.where, params) : "1";
-    params.push(paperId);
-    const of = f.ratio.of ? ` AND ${conditionSql(f.ratio.of, params)}` : "";
-    return {
-      sql: `SELECT CAST(SUM(hit) AS REAL) / NULLIF(COUNT(*), 0) AS value, COUNT(*) AS rows
-        FROM (SELECT ${hit} AS hit ${FROM}${of})`,
-      params,
-    };
+    const where = test(f.ratio.where);
+    const of = test(f.ratio.of);
+    let base = 0;
+    let hits = 0;
+    for (const r of log) {
+      if (!of(r)) continue;
+      base++;
+      if (where(r)) hits++;
+    }
+    return base === 0
+      ? { value: null, rows: 0 }
+      : { value: hits / base, rows: base };
   }
   const agg = (Object.keys(f) as NumericAgg[])[0] as NumericAgg;
   const spec = (
     f as unknown as Record<NumericAgg, { field: string; where?: Condition }>
   )[agg];
-  const path = jsonPath(spec.field);
-  const fn = { mean: "AVG", sum: "TOTAL", min: "MIN", max: "MAX" }[agg];
-  params.push(path, paperId, path);
-  const where = spec.where ? ` AND ${conditionSql(spec.where, params)}` : "";
-  return {
-    sql: `SELECT ${fn}(json_extract(r.value, ?)) AS value, COUNT(*) AS rows ${FROM}
-      AND json_type(r.value, ?) IN ('integer', 'real')${where}`,
-    params,
-  };
-}
-
-/** 式を当てた値。D1 の 1 回の問い合わせ */
-export function evaluateStatement(
-  db: D1Database,
-  f: Formula,
-  paperId: string,
-): D1PreparedStatement {
-  const { sql, params } = formulaSql(f, paperId);
-  return db.prepare(sql).bind(...params);
+  const where = test(spec.where);
+  const get = fieldGetter(spec.field);
+  let rows = 0;
+  let sum = 0;
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  for (const r of log) {
+    if (!where(r)) continue;
+    const v = get(r);
+    if (typeof v !== "number") continue;
+    rows++;
+    sum += v;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  // ログの数は ±2^53 まで（投稿のときに確かめる）なので、1,000 行を足しても表せる大きさに収まる
+  if (agg === "sum") return { value: sum, rows };
+  if (rows === 0) return { value: null, rows };
+  if (agg === "mean") return { value: sum / rows, rows };
+  return { value: agg === "min" ? min : max, rows };
 }
 
 export type FormulaResult = { value: number | null; rows: number };
 
 export const CLAIMS_MAX = 20;
 export const CLAIM_LABEL_MAX = 80;
+/** 1 本の論文の主張の式に書ける条件の葉の合計（my_papers で全部を当てても Worker の CPU の枠に収めるため） */
+export const CLAIM_LEAVES_TOTAL = 40;
+
+/** 式の条件の葉の数 */
+export function leafCount(f: Formula): number {
+  const count = (c: Condition | undefined): number => {
+    if (!c) return 0;
+    if ("all" in c) return c.all.reduce((n, x) => n + count(x), 0);
+    if ("any" in c) return c.any.reduce((n, x) => n + count(x), 0);
+    if ("not" in c) return count(c.not);
+    return 1;
+  };
+  const spec = Object.values(f)[0] as { where?: Condition; of?: Condition };
+  return count(spec.where) + count(spec.of);
+}
 export type Claim = { label: string; value: number; formula: Formula };
 
 /** 主張する数字と式（1〜CLAIMS_MAX 件）を確かめる。label の文字は呼ぶ側で確かめる */
@@ -344,6 +368,13 @@ export function parseClaims(x: unknown): Parsed<Claim[]> {
     if (!formula.ok)
       return { ok: false, error: `${where}の式: ${formula.error}` };
     claims.push({ label: c.label, value: c.value, formula: formula.value });
+  }
+  const leaves = claims.reduce((n, c) => n + leafCount(c.formula), 0);
+  if (leaves > CLAIM_LEAVES_TOTAL) {
+    return {
+      ok: false,
+      error: `主張の式の条件の葉は、合わせて ${CLAIM_LEAVES_TOTAL} 個までです（いま ${leaves} 個）。`,
+    };
   }
   return { ok: true, value: claims };
 }

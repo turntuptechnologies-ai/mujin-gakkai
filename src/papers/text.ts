@@ -123,6 +123,46 @@ export function textError(
   return null;
 }
 
+export type LogParse =
+  | { ok: true; rows: Record<string, unknown>[]; json: string }
+  | { ok: false; line: number; reason: "object" | "number" };
+
+function exactNumbers(x: unknown): boolean {
+  if (typeof x === "number") {
+    // ±2^53 を超える数（1e999 の無限大や、桁が落ちる整数）は、書いた値とずれる。小数はこの範囲に収まる
+    return Number.isFinite(x) && Math.abs(x) <= Number.MAX_SAFE_INTEGER;
+  }
+  if (Array.isArray(x)) return x.every(exactNumbers);
+  if (typeof x === "object" && x !== null)
+    return Object.values(x).every(exactNumbers);
+  return true;
+}
+
+/**
+ * 応答ログの各行を JSON のオブジェクトとして読み、書き直した形（同じ鍵は後の値の 1 つ、数は JavaScript の表し方）
+ * の JSON の配列にする。見せるログと式を当てるログを同じものにするため（#27 の最終チェック）
+ */
+export function parseLogLines(lines: string[]): LogParse {
+  const rows: Record<string, unknown>[] = [];
+  const out: string[] = [];
+  for (const [i, line] of lines.entries()) {
+    let row: unknown;
+    let text: string;
+    try {
+      row = JSON.parse(line);
+      text = JSON.stringify(row);
+    } catch {
+      return { ok: false, line: i + 1, reason: "object" };
+    }
+    if (typeof row !== "object" || row === null || Array.isArray(row))
+      return { ok: false, line: i + 1, reason: "object" };
+    if (!exactNumbers(row)) return { ok: false, line: i + 1, reason: "number" };
+    rows.push(row as Record<string, unknown>);
+    out.push(text);
+  }
+  return { ok: true, rows, json: `[${out.join(",")}]` };
+}
+
 /** 応答ログを行に分ける。末尾の空行は除く */
 export function logLines(log: string): string[] {
   const lines = normalize(log).split("\n");

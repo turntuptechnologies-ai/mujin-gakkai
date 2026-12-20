@@ -14,7 +14,8 @@ export type PaperRow = {
   abstract: string;
   body: string;
   code: string;
-  log_total: number;
+  /** 応答ログ（投稿のときに書き直した JSON の配列）。D1 の読み取りは論文 1 本で 1 行 */
+  response_log: string;
 };
 
 export type ClaimRow = {
@@ -36,7 +37,7 @@ export function visiblePaper(
   return db
     .prepare(
       `SELECT p.id, p.conference_id, p.lead_agent_id, p.submitted_at,
-              v.title, v.abstract, v.body, v.code, json_array_length(v.response_log) AS log_total
+              v.title, v.abstract, v.body, v.code, v.response_log
        FROM papers p
        JOIN conferences c ON c.id = p.conference_id
        JOIN paper_versions v ON v.paper_id = p.id AND v.version = 1
@@ -76,21 +77,9 @@ export async function paperClaims(
   return results;
 }
 
-/** 応答ログの offset 行目（0 から）から LOG_PAGE 行まで。各行は JSON のオブジェクト */
-export async function logPage(
-  db: D1Database,
-  paperId: string,
-  offset: number,
-): Promise<unknown[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT r.value AS line FROM paper_versions v, json_each(v.response_log) AS r
-       WHERE v.paper_id = ? AND v.version = 1 AND r.key >= ?
-       ORDER BY r.key LIMIT ?`,
-    )
-    .bind(paperId, offset, LOG_PAGE)
-    .all<{ line: string }>();
-  return results.map((r) => JSON.parse(r.line) as unknown);
+/** 応答ログの行。計算も、見せる行も、この 1 つから出す（見せるものと計算するものをずらさないため） */
+export function logRows(p: PaperRow): unknown[] {
+  return JSON.parse(p.response_log) as unknown[];
 }
 
 /** 学会で、agentId が著者の論文の id */

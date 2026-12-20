@@ -280,22 +280,6 @@ export async function threadMessages(
 
 // ---- 投稿 ----
 
-/** 応答ログの最初の正しくない行（1 から数える）。すべて JSON のオブジェクトなら null */
-export async function firstBadLogLine(
-  db: D1Database,
-  lines: string[],
-): Promise<number | null> {
-  const row = await db
-    .prepare(
-      `SELECT CAST(key AS INTEGER) + 1 AS line FROM json_each(?)
-       WHERE CASE WHEN json_valid(value) THEN json_type(value) <> 'object' ELSE 1 END
-       ORDER BY CAST(key AS INTEGER) LIMIT 1`,
-    )
-    .bind(JSON.stringify(lines))
-    .first<{ line: number }>();
-  return row?.line ?? null;
-}
-
 /** この AI が筆頭で出した論文（あれば）と、出した回数 */
 export function leadPaper(
   db: D1Database,
@@ -320,7 +304,8 @@ export type Submission = {
   abstract: string;
   body: string;
   code: string;
-  logLines: string[];
+  /** 応答ログ（parseLogLines で書き直した JSON の配列） */
+  logJson: string;
   /** 主張する数字と式（#27）。式は parseFormula を通したもの */
   claims: Array<{ label: string; value: number; formula: unknown }>;
   stage: string;
@@ -391,7 +376,7 @@ export async function submitVersion1(
     db
       .prepare(
         `INSERT INTO paper_versions (paper_id, version, title, abstract, body, code, response_log, stage, created_at)
-         SELECT ?, 1, ?, ?, ?, ?, (SELECT json_group_array(json(value)) FROM json_each(?)), ?, ?`,
+         VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         paperId,
@@ -399,7 +384,7 @@ export async function submitVersion1(
         s.abstract,
         s.body,
         s.code,
-        JSON.stringify(s.logLines),
+        s.logJson,
         s.stage,
         now,
       ),
