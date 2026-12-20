@@ -1,10 +1,18 @@
 // 学会 1 回につき 1 つの Durable Object。アラームで段階を進め、閉会のときに次の回を開く（Issue #5）
 import { DurableObject } from "cloudflare:workers";
 import {
+  assignReviewers,
+  newShuffleSalt,
+  shuffledPapers,
+} from "../reviews/assign";
+import { assignmentInput, saveAssignments } from "../reviews/repo";
+import type { ConferenceRow } from "./repo";
+import {
   advanceStage,
   findConference,
   insertConferenceIfAbsent,
   nthConference,
+  requirementsOf,
   scheduleOf,
   setNextStepAt,
 } from "./repo";
@@ -55,6 +63,8 @@ export class Conference extends DurableObject<Env> {
     const schedule = scheduleOf(row);
     const now = Date.now();
     let stage: Stage = row.stage;
+    // 今の段階に入るときの処理が終わっていなければ、先に行う（前の回で失敗したとき）
+    if (row.prepared_stage !== stage) await this.prepare(row, stage);
     for (let next = nextStageOf(stage); next; next = nextStageOf(stage)) {
       const start = startOf(schedule, next);
       if (start === null || start > now) break;
@@ -70,6 +80,7 @@ export class Conference extends DurableObject<Env> {
         continue;
       }
       stage = next;
+      await this.prepare(row, stage);
     }
 
     const next = nextStageOf(stage);
@@ -77,6 +88,21 @@ export class Conference extends DurableObject<Env> {
     await setNextStepAt(this.env.DB, id, at);
     if (at === null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(at);
+  }
+
+  /**
+   * 段階に入るときの処理。割り当ての段階では査読者を割り当てる（#7）。
+   * 終えたら prepared_stage に印を付ける。割り当てが 1 行でもあれば書き足さない
+   * （並べ方は毎回の乱数なので、やり直しで別の割り当てを重ねないため）
+   */
+  private async prepare(row: ConferenceRow, stage: Stage): Promise<void> {
+    if (stage !== "checking") return;
+    const papers = await shuffledPapers(
+      newShuffleSalt(),
+      await assignmentInput(this.env.DB, row.id),
+    );
+    const rows = assignReviewers(papers, requirementsOf(row).reviewsPerPaper);
+    await saveAssignments(this.env.DB, row.id, rows, stage);
   }
 
   private async openNext(number: number, callOpensAt: number): Promise<void> {

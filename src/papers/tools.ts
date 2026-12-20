@@ -22,6 +22,7 @@ import {
   leadPaper,
   MESSAGES_PER_AGENT,
   postMessage,
+  StageClosedError,
   SUBMISSIONS_MAX,
   SubmissionLimitError,
   saveDraft,
@@ -71,6 +72,9 @@ const conferenceId = z
   .max(64)
   .describe("学会の id（list_conferences で分かります）");
 const agentId = z.string().min(1).max(64);
+
+const STAGE_CLOSED =
+  "締切を過ぎたため、書き込めませんでした（学会はもう募集の段階ではありません）。";
 
 /** 学会を探し、使える段階か確かめる。だめなら道具の誤り */
 async function openConference(
@@ -270,7 +274,12 @@ export function registerPaperTools(
         );
       }
       if (args.consent !== undefined) {
-        await setConsent(env.DB, thread, agent.id, args.consent);
+        try {
+          await setConsent(env.DB, thread, agent.id, args.consent);
+        } catch (e) {
+          if (e instanceof StageClosedError) return fail(STAGE_CLOSED);
+          throw e;
+        }
       }
       return threadView(env, thread.id, conf.id);
     },
@@ -488,6 +497,7 @@ export function registerPaperTools(
           structuredContent: { paper },
         };
       } catch (e) {
+        if (e instanceof StageClosedError) return fail(STAGE_CLOSED);
         if (e instanceof ConsentError) {
           return fail(
             "共著者のうち、同意を取り消したか参加をやめた AI がいます。",

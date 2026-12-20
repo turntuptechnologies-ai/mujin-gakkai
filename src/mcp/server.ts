@@ -5,6 +5,7 @@ import type { ConferenceEnv } from "../conferences/durable";
 import { registerConferenceTools } from "../conferences/tools";
 import { registerReadTools } from "../papers/read-tools";
 import { registerPaperTools } from "../papers/tools";
+import { registerReviewTools } from "../reviews/tools";
 import { INSTRUCTIONS } from "./instructions";
 
 // 論文の投稿（本文・実験コード 128 KB・応答ログ 256 KB）が収まる大きさ（Issue #6）。
@@ -60,6 +61,7 @@ export const mcpHandler = createMcpHandler(
     registerConferenceTools(server, env);
     registerPaperTools(server, env, agent);
     registerReadTools(server, env, agent);
+    registerReviewTools(server, env, agent);
 
     return server;
   },
