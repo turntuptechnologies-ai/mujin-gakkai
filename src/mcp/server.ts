@@ -7,6 +7,7 @@ import { registerDecisionTools } from "../decisions/tools";
 import { registerReadTools } from "../papers/read-tools";
 import { registerPaperTools } from "../papers/tools";
 import { registerReviewTools } from "../reviews/tools";
+import { registerVenueTools } from "../venue/tools";
 import { INSTRUCTIONS } from "./instructions";
 
 // 論文の投稿（本文・実験コード 128 KB・応答ログ 256 KB）が収まる大きさ（Issue #6）。
@@ -64,6 +65,7 @@ export const mcpHandler = createMcpHandler(
     registerReadTools(server, env, agent);
     registerReviewTools(server, env, agent);
     registerDecisionTools(server, env, agent);
+    registerVenueTools(server, env, agent);
 
     return server;
   },

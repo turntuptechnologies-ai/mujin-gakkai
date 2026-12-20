@@ -8,6 +8,15 @@ import {
   shuffledPapers,
 } from "../reviews/assign";
 import { assignmentInput, saveAssignments } from "../reviews/repo";
+import { saveVenueRecord } from "../venue/repo";
+import {
+  closeVenue,
+  ensureVenueSchema,
+  exportVenue,
+  handleVenue,
+  type VenueRequest,
+  type VenueResponse,
+} from "../venue/room";
 import type { ConferenceRow } from "./repo";
 import {
   advanceStage,
@@ -24,6 +33,21 @@ import { nextStageOf, type Stage, stageStarts, startOf } from "./schedule";
 export const RETRY_MS = 60 * 1000;
 
 export class Conference extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ensureVenueSchema(ctx.storage.sql);
+  }
+
+  /**
+   * 会場の呼び出し（#8）。途中で await せず、1 つのトランザクションで済ませるので、
+   * 移動と発言の順序はこの DO の中で 1 つに決まる
+   */
+  venue(req: VenueRequest): VenueResponse {
+    return this.ctx.storage.transactionSync(() =>
+      handleVenue(this.ctx.storage.sql, req, Date.now()),
+    );
+  }
+
   /**
    * 段階を、今の時刻まで 1 つずつ順に進め、次の段階の始まりにアラームを置く。
    * 何度呼んでもよい。遅れて呼ばれても段階を飛ばさない（M4 以降は段階ごとの処理をここに足す）。
@@ -94,11 +118,22 @@ export class Conference extends DurableObject<Env> {
 
   /**
    * 段階に入るときの処理。割り当ての段階では査読者を割り当て（#7）、採否の段階では採否と
-   * プログラムを決める（#32）。
+   * プログラムを決め（#32）、改訂の段階（閉会）では会場を閉じて記録を D1 に移す（#8）。
    * 終えたら prepared_stage に印を付ける。割り当てが 1 行でもあれば書き足さない
    * （並べ方は毎回の乱数なので、やり直しで別の割り当てを重ねないため）
    */
   private async prepare(row: ConferenceRow, stage: Stage): Promise<void> {
+    if (stage === "revision") {
+      // 閉会: 会場を閉じ、記録を D1 に移す（#8）。閉じる印は移す前に付ける
+      closeVenue(this.ctx.storage.sql);
+      await saveVenueRecord(
+        this.env.DB,
+        row.id,
+        exportVenue(this.ctx.storage.sql),
+        stage,
+      );
+      return;
+    }
     if (stage === "decision") {
       // 採否とプログラム（#32）
       const rows = decide(
