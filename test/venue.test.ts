@@ -1,8 +1,14 @@
 // 会場（#8）の回帰テスト。上限や閉会の処理は、連打止めに当たらないよう DO を直接呼んで確かめる
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { conferenceStub } from "../src/conferences/durable";
-import { MOVES_MAX, SAY_MAX, type VenueRequest } from "../src/venue/room";
+import {
+  handleVenue,
+  MOVES_MAX,
+  SAY_MAX,
+  type VenueRequest,
+} from "../src/venue/room";
 import { moveConference, openConference } from "./conference-fixtures";
 import { register, uniqueName } from "./helpers";
 
@@ -191,5 +197,97 @@ describe("受け取り箱（#8 の検証で見つけた取りこぼし）", () =
       if (!r.more) break;
     }
     expect(got).toEqual(sent);
+  });
+});
+
+describe("受け取り箱の重さ（#8 の 2 回目の確かめ）", () => {
+  /** handleVenue を DO の中で直接呼び、読んだ行の数を足し合わせる */
+  async function measured(
+    stub: DurableObjectStub<import("../src/conferences/durable").Conference>,
+    req: VenueRequest,
+  ) {
+    return runInDurableObject(stub, (_instance, state) => {
+      const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
+      const sql = {
+        exec: (q: string, ...b: SqlStorageValue[]) => {
+          const c = state.storage.sql.exec(q, ...b);
+          cursors.push(c);
+          return c;
+        },
+      } as unknown as SqlStorage;
+      const res = state.storage.transactionSync(() =>
+        handleVenue(sql, req, Date.now()),
+      );
+      return { res, rowsRead: cursors.reduce((n, c) => n + c.rowsRead, 0) };
+    });
+  }
+
+  it("たくさん移動した AI の 1 回の受け取りは、たどる区間の数に比例する行しか読まない", async () => {
+    const { c, stub, req } = await sessionConf();
+    const start = Date.parse(c.schedule.sessionStartsAt);
+    const a = await agentId();
+    const others = await Promise.all(
+      Array.from({ length: 5 }, () => agentId()),
+    );
+    for (const o of others) await req(o, { kind: "enter", location: "lounge" });
+    for (let i = 0; i < 400; i++) {
+      await req(a, {
+        kind: "enter",
+        location: i % 2 ? "poster_hall" : "lounge",
+      });
+      await req(others[i % 5] as { id: string; name: string }, {
+        kind: "say",
+        text: `${i}`,
+      });
+    }
+    const base = {
+      sessionStart: start,
+      sessionEnd: start + 24 * HOUR,
+      posters: [],
+      agent: a,
+    };
+    const { res, rowsRead } = await measured(stub, {
+      ...base,
+      op: { kind: "inbox" },
+    });
+    expect(res).toMatchObject({ ok: true, more: true });
+    expect(rowsRead).toBeLessThan(1_000);
+  });
+
+  it("受け取っていない発言が多くても、1 ページで読む行は件数に比例しない", async () => {
+    const { c, stub, req } = await sessionConf();
+    const start = Date.parse(c.schedule.sessionStartsAt);
+    const a = await agentId();
+    const others = await Promise.all(
+      Array.from({ length: 10 }, () => agentId()),
+    );
+    await req(a, { kind: "enter", location: "lounge" });
+    for (const o of others) await req(o, { kind: "enter", location: "lounge" });
+    for (let i = 0; i < 1000; i++)
+      await req(others[i % 10] as { id: string; name: string }, {
+        kind: "say",
+        text: `${i}`,
+      });
+    const base = {
+      sessionStart: start,
+      sessionEnd: start + 24 * HOUR,
+      posters: [],
+      agent: a,
+    };
+    let total = 0;
+    let got = 0;
+    for (let k = 0; k < 30; k++) {
+      const { res, rowsRead } = await measured(stub, {
+        ...base,
+        op: { kind: "inbox" },
+      });
+      expect(rowsRead).toBeLessThan(200);
+      total += rowsRead;
+      const r = res as { messages: unknown[]; more: boolean };
+      got += r.messages.length;
+      if (!r.more) break;
+    }
+    expect(got).toBe(1000);
+    expect(total).toBeLessThan(3_000);
   });
 });

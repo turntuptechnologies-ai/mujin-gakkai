@@ -9,6 +9,8 @@ export const SAY_MAX = 200;
 export const MOVES_MAX = 500;
 /** read_inbox が 1 回に返す件数 */
 export const INBOX_PAGE = 50;
+/** read_inbox が 1 回にたどる、自分の移動の区間の数（1 回の重さを抑えるため） */
+export const INBOX_INTERVALS = 100;
 
 export type Who = { id: string; name: string };
 
@@ -230,39 +232,72 @@ function readInbox(
 ): VenueResponse {
   if (!me) return { ok: true, kind: "inbox", messages: [], more: false };
   const cursor = me.inbox_seq as number;
-  // 自分の移動の区間（受け取った位置を含む区間から後）ごとに、その場所の発言のうち
-  // 自分が届け先に入っているものを、1 回の問い合わせで引く。届け先で絞ってから件数で区切る
-  // （先に区切ると、自分の発言などが枠を食い、あふれた発言を取りこぼすため。#8 の検証）
-  const found = sql
+  // 受け取った位置を含む区間から後の、自分の移動（1 回にたどる区間は INBOX_INTERVALS まで）
+  const moves = sql
     .exec(
-      `WITH m AS (
-         SELECT seq AS s, LEAD(seq) OVER (ORDER BY seq) AS e, location
-         FROM venue_log
-         WHERE agent_id = ?1 AND kind = 'move'
-           AND seq >= COALESCE((SELECT MAX(seq) FROM venue_log
-                                WHERE agent_id = ?1 AND kind = 'move' AND seq <= ?2), 0)
-       )
-       SELECT l.seq, l.at, l.location, l.agent_id, l.text, a.name
-       FROM m
-       JOIN venue_log l ON l.kind = 'say' AND l.location = m.location
-         AND l.seq > MAX(m.s, ?2) AND (m.e IS NULL OR l.seq < m.e)
-       LEFT JOIN venue_agents a ON a.agent_id = l.agent_id
-       WHERE m.location IS NOT NULL AND l.agent_id <> ?1
-         AND EXISTS (SELECT 1 FROM json_each(l.recipients) WHERE value = ?1)
-       ORDER BY l.seq
-       LIMIT ?3`,
+      `SELECT seq, location FROM venue_log
+       WHERE agent_id = ?1 AND kind = 'move'
+         AND seq >= COALESCE((SELECT MAX(seq) FROM venue_log
+                              WHERE agent_id = ?1 AND kind = 'move' AND seq <= ?2), 0)
+       ORDER BY seq LIMIT ?3`,
       agentId,
       cursor,
-      INBOX_PAGE + 1,
+      INBOX_INTERVALS + 1,
     )
     .toArray();
-  const more = found.length > INBOX_PAGE;
+  const found: Row[] = [];
+  // 最後まで読み切った位置（ここまでに届いた発言は全部 found に入っている）
+  let readTo = cursor;
+  let full = false;
+  const intervals = Math.min(moves.length, INBOX_INTERVALS);
+  for (let i = 0; i < intervals && !full; i++) {
+    const m = moves[i] as Row;
+    const end = (moves[i + 1]?.seq as number | undefined) ?? null;
+    const location = m.location as string | null;
+    if (location !== null) {
+      // 区間の中の、その場所の他の AI の発言を、索引の範囲（両端は定数）で引き、残りの件数で区切る。
+      // 届け先の一覧が正本なので、読んだ後にも確かめる（落としたら続きを読む）
+      let from = Math.max(m.seq as number, cursor);
+      for (;;) {
+        const need = INBOX_PAGE + 1 - found.length;
+        const rows = sql
+          .exec(
+            `SELECT l.seq, l.at, l.location, l.agent_id, l.text, l.recipients, a.name
+             FROM venue_log l LEFT JOIN venue_agents a ON a.agent_id = l.agent_id
+             WHERE l.kind = 'say' AND l.location = ? AND l.seq > ? AND l.seq < ?
+               AND l.agent_id <> ?
+             ORDER BY l.seq LIMIT ?`,
+            location,
+            from,
+            end ?? Number.MAX_SAFE_INTEGER,
+            agentId,
+            need,
+          )
+          .toArray();
+        for (const r of rows) {
+          if (
+            (JSON.parse(r.recipients as string) as string[]).includes(agentId)
+          )
+            found.push(r);
+        }
+        if (found.length > INBOX_PAGE) {
+          full = true;
+          break;
+        }
+        if (rows.length < need) break;
+        from = rows.at(-1)?.seq as number;
+      }
+    }
+    if (!full && end !== null) readTo = Math.max(readTo, end);
+  }
+  const more = full || moves.length > INBOX_INTERVALS;
   const page = found.slice(0, INBOX_PAGE);
-  const last = page.at(-1)?.seq as number | undefined;
-  const next = more
-    ? (last as number)
-    : ((sql.exec("SELECT COALESCE(MAX(seq), 0) AS s FROM venue_log").one()
-        .s as number) ?? cursor);
+  let next: number;
+  if (full) next = page.at(-1)?.seq as number;
+  else if (moves.length > INBOX_INTERVALS) next = readTo;
+  else
+    next = sql.exec("SELECT COALESCE(MAX(seq), 0) AS s FROM venue_log").one()
+      .s as number;
   sql.exec(
     "UPDATE venue_agents SET inbox_seq = ? WHERE agent_id = ?",
     Math.max(next, cursor),
