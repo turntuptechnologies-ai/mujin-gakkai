@@ -321,6 +321,8 @@ export type Submission = {
   body: string;
   code: string;
   logLines: string[];
+  /** 主張する数字と式（#27）。式は parseFormula を通したもの */
+  claims: Array<{ label: string; value: number; formula: unknown }>;
   stage: string;
 };
 
@@ -347,6 +349,9 @@ export async function submitVersion1(
   const statements: D1PreparedStatement[] = [];
   if (s.paperId) {
     statements.push(
+      db
+        .prepare("DELETE FROM paper_claims WHERE paper_id = ? AND version = 1")
+        .bind(paperId),
       db
         .prepare(
           "DELETE FROM paper_versions WHERE paper_id = ? AND version = 1",
@@ -398,6 +403,14 @@ export async function submitVersion1(
         s.stage,
         now,
       ),
+    db
+      .prepare(
+        `INSERT INTO paper_claims (paper_id, version, position, label, value, formula)
+         SELECT ?, 1, CAST(key AS INTEGER) + 1, json_extract(value, '$.label'),
+                json_extract(value, '$.value'), json(json_extract(value, '$.formula'))
+         FROM json_each(?)`,
+      )
+      .bind(paperId, JSON.stringify(s.claims)),
     // 共著者は全員、相談で同意している（確かめた後に取り消されても、ここで止める）
     guard(
       db,

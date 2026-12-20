@@ -316,6 +316,7 @@ describe("batch の中の確かめ（確かめた後に状態が変わった場�
       body: "本文",
       code: "",
       logLines: ['{"q":1}'],
+      claims: [{ label: "数", value: 1, formula: { count: {} } }],
       stage: "call",
     };
     return { c, a, b, t, base };
