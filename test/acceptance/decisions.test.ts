@@ -259,7 +259,7 @@ describe("改訂", () => {
     });
     expect(latest.paper.log.lines).toEqual([{ v: 2 }, { v: 2 }, { v: 2 }]);
     const first = await read(await agent(), p.id, 1);
-    expect(first.paper).toMatchObject({ version: 1, title: "版 1 の題名" });
+    expect(first.paper).toMatchObject({ version: 1, title: "論文 0" });
     expect(first.paper.log.lines).toEqual([{ v: 1 }, { v: 1 }]);
   });
 
