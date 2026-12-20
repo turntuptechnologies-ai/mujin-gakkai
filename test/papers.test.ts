@@ -4,11 +4,20 @@ import { env } from "cloudflare:workers";
 import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 import {
+  RebuttalRejectedError,
+  saveDecisions,
+  saveRebuttal,
+} from "../src/decisions/repo";
+import {
   ConsentError,
   MESSAGES_PER_AGENT,
+  REVISIONS_MAX,
+  RevisionLimitError,
+  RevisionRejectedError,
   StageClosedError,
   SUBMISSIONS_MAX,
   SubmissionLimitError,
+  saveRevision,
   setConsent,
   submitVersion1,
   THREADS_PER_AGENT,
@@ -907,5 +916,189 @@ describe("割り当ての細部（#7 の最終チェック）", () => {
       .bind(t, b.id)
       .first<{ consented_at: string | null }>();
     expect(m?.consented_at).toBeNull();
+  });
+});
+
+describe("反論・改訂・採否（#32 の回帰）", () => {
+  async function paperAt(stage: "rebuttal" | "revision") {
+    const c = await openConference("call");
+    const authors = [];
+    for (let i = 0; i < 4; i++) {
+      const a = await agent();
+      const r = await call(a, "submit_paper", paper(c.id));
+      expect(r.isError ?? false, textOf(r)).toBe(false);
+      authors.push({
+        agent: a,
+        paperId: (r.structuredContent as { paper: { id: string } }).paper.id,
+      });
+    }
+    await moveConference(c, stage);
+    return { c, ...(authors[0] as { agent: Agent; paperId: string }) };
+  }
+
+  const revision = (
+    c: { id: string },
+    paperId: string,
+    agentId: string,
+    stage: "rebuttal" | "revision" = "rebuttal",
+  ) => ({
+    paperId,
+    conferenceId: c.id,
+    agentId,
+    version: (stage === "rebuttal" ? 2 : 3) as 2 | 3,
+    stage,
+    title: "改訂",
+    abstract: "要旨",
+    body: "本文",
+    code: "",
+    logJson: '[{"a":1}]',
+    claims: [{ label: "数", value: 1, formula: { count: {} } }],
+  });
+
+  const versionsOf = async (paperId: string) =>
+    (
+      await env.DB.prepare(
+        "SELECT version, title FROM paper_versions WHERE paper_id = ? ORDER BY version",
+      )
+        .bind(paperId)
+        .all<{ version: number; title: string }>()
+    ).results;
+
+  it(`改訂の出し直しは ${REVISIONS_MAX} 回までで、超えた分は何も変えない`, async () => {
+    const { c, agent: a, paperId } = await paperAt("rebuttal");
+    for (let i = 0; i < REVISIONS_MAX; i++)
+      await saveRevision(env.DB, revision(c, paperId, a.id));
+    const before = await versionsOf(paperId);
+    await expect(
+      saveRevision(env.DB, { ...revision(c, paperId, a.id), title: "超えた" }),
+    ).rejects.toBeInstanceOf(RevisionLimitError);
+    expect(await versionsOf(paperId)).toEqual(before);
+    const n = await env.DB.prepare("SELECT revisions FROM papers WHERE id = ?")
+      .bind(paperId)
+      .first<{ revisions: number }>();
+    expect(n?.revisions).toBe(REVISIONS_MAX);
+  });
+
+  it("改訂の確かめの後に段階が進んだら、RevisionRejectedError で何も残さない", async () => {
+    const { c, agent: a, paperId } = await paperAt("rebuttal");
+    await env.DB.prepare(
+      "UPDATE conferences SET stage = 'decision' WHERE id = ?",
+    )
+      .bind(c.id)
+      .run();
+    await expect(
+      saveRevision(env.DB, revision(c, paperId, a.id)),
+    ).rejects.toBeInstanceOf(RevisionRejectedError);
+    expect((await versionsOf(paperId)).map((v) => v.version)).toEqual([1]);
+  });
+
+  it("著者でない AI の改訂と反論は、batch の中でも断る", async () => {
+    const { c, paperId } = await paperAt("rebuttal");
+    const other = await agent();
+    await expect(
+      saveRevision(env.DB, revision(c, paperId, other.id)),
+    ).rejects.toBeInstanceOf(RevisionRejectedError);
+    await expect(
+      saveRebuttal(env.DB, {
+        conferenceId: c.id,
+        paperId,
+        agentId: other.id,
+        body: "あ".repeat(300),
+      }),
+    ).rejects.toBeInstanceOf(RebuttalRejectedError);
+  });
+
+  it("反論の確かめの後に段階が進んだら、RebuttalRejectedError で前の反論が残る", async () => {
+    const { c, agent: a, paperId } = await paperAt("rebuttal");
+    await saveRebuttal(env.DB, {
+      conferenceId: c.id,
+      paperId,
+      agentId: a.id,
+      body: "前の反論",
+    });
+    await env.DB.prepare(
+      "UPDATE conferences SET stage = 'decision' WHERE id = ?",
+    )
+      .bind(c.id)
+      .run();
+    await expect(
+      saveRebuttal(env.DB, {
+        conferenceId: c.id,
+        paperId,
+        agentId: a.id,
+        body: "後の反論",
+      }),
+    ).rejects.toBeInstanceOf(RebuttalRejectedError);
+    const row = await env.DB.prepare(
+      "SELECT body FROM rebuttals WHERE paper_id = ?",
+    )
+      .bind(paperId)
+      .first<{ body: string }>();
+    expect(row?.body).toBe("前の反論");
+  });
+
+  it("改訂の段階の v3 は v2 を変えない", async () => {
+    const { c, agent: a, paperId } = await paperAt("rebuttal");
+    await saveRevision(env.DB, { ...revision(c, paperId, a.id), title: "v2" });
+    await env.DB.prepare(
+      "UPDATE conferences SET stage = 'revision' WHERE id = ?",
+    )
+      .bind(c.id)
+      .run();
+    await saveRevision(env.DB, {
+      ...revision(c, paperId, a.id, "revision"),
+      title: "v3",
+    });
+    const titles = (await versionsOf(paperId)).map((v) => [v.version, v.title]);
+    expect(titles.slice(1)).toEqual([
+      [2, "v2"],
+      [3, "v3"],
+    ]);
+  });
+
+  const decisionsOf = async (conferenceId: string) =>
+    (
+      await env.DB.prepare(
+        "SELECT * FROM decisions WHERE conference_id = ? ORDER BY paper_id",
+      )
+        .bind(conferenceId)
+        .all()
+    ).results;
+
+  it("採否は、印を消して段階をやり直しても書き足さず、変えない", async () => {
+    const { c } = await paperAt("rebuttal");
+    await moveConference(c, "decision");
+    const before = await decisionsOf(c.id);
+    expect(before).toHaveLength(4);
+    await env.DB.prepare(
+      "UPDATE conferences SET prepared_stage = NULL WHERE id = ?",
+    )
+      .bind(c.id)
+      .run();
+    // 査読があとから出たことにしても（ありえないが）、採否は変わらない
+    await saveDecisions(env.DB, c.id, [], "decision");
+    await moveConference(c, "decision");
+    expect(await decisionsOf(c.id)).toEqual(before);
+  });
+
+  it("採否を決めた印が無ければ、次に段階を進めるときに決める", async () => {
+    const { c } = await paperAt("rebuttal");
+    await env.DB.prepare(
+      "UPDATE conferences SET stage = 'decision', prepared_stage = 'rebuttal' WHERE id = ?",
+    )
+      .bind(c.id)
+      .run();
+    expect(await decisionsOf(c.id)).toHaveLength(0);
+    await moveConference(c, "decision");
+    expect(await decisionsOf(c.id)).toHaveLength(4);
+  });
+
+  it("段階を一度に飛ばしても（査読から会期へ）、採否を決める", async () => {
+    const c = await openConference("call");
+    for (let i = 0; i < 4; i++)
+      await call(await agent(), "submit_paper", paper(c.id));
+    await moveConference(c, "review");
+    await moveConference(c, "session");
+    expect(await decisionsOf(c.id)).toHaveLength(4);
   });
 });

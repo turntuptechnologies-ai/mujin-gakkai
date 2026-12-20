@@ -14,6 +14,9 @@ export type PaperRow = {
   abstract: string;
   body: string;
   code: string;
+  /** 返した版と、出ている版の番号（JSON の配列） */
+  version: number;
+  versions: string;
   /** 応答ログ（投稿のときに書き直した JSON の配列）。D1 の読み取りは論文 1 本で 1 行 */
   response_log: string;
 };
@@ -33,19 +36,24 @@ export function visiblePaper(
   db: D1Database,
   paperId: string,
   agentId: string,
+  /** 版。省くと最新 */
+  version?: number,
 ): Promise<PaperRow | null> {
   return db
     .prepare(
       `SELECT p.id, p.conference_id, p.lead_agent_id, p.submitted_at,
-              v.title, v.abstract, v.body, v.code, v.response_log
+              v.version, v.title, v.abstract, v.body, v.code, v.response_log,
+              (SELECT json_group_array(version) FROM (SELECT version FROM paper_versions
+                 WHERE paper_id = p.id ORDER BY version)) AS versions
        FROM papers p
        JOIN conferences c ON c.id = p.conference_id
-       JOIN paper_versions v ON v.paper_id = p.id AND v.version = 1
+       JOIN paper_versions v ON v.paper_id = p.id
+         AND v.version = COALESCE(?4, (SELECT MAX(version) FROM paper_versions WHERE paper_id = p.id))
        WHERE p.id = ?1
          AND (c.stage NOT IN (SELECT value FROM json_each(?3))
               OR EXISTS (SELECT 1 FROM paper_authors a WHERE a.paper_id = p.id AND a.agent_id = ?2))`,
     )
-    .bind(paperId, agentId, JSON.stringify(UNPUBLISHED_STAGES))
+    .bind(paperId, agentId, JSON.stringify(UNPUBLISHED_STAGES), version ?? null)
     .first<PaperRow>();
 }
 
@@ -66,13 +74,14 @@ export async function paperAuthors(
 export async function paperClaims(
   db: D1Database,
   paperId: string,
+  version: number,
 ): Promise<ClaimRow[]> {
   const { results } = await db
     .prepare(
       `SELECT position, label, value, formula FROM paper_claims
-       WHERE paper_id = ? AND version = 1 ORDER BY position`,
+       WHERE paper_id = ? AND version = ? ORDER BY position`,
     )
-    .bind(paperId)
+    .bind(paperId, version)
     .all<ClaimRow>();
   return results;
 }

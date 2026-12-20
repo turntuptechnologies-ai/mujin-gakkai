@@ -52,7 +52,7 @@ export async function openConference(
   return record;
 }
 
-/** 学会の日程をずらして、今が stage の段階になるように進める（段階は前にしか進まない） */
+/** 学会の日程をずらして、今が stage の段階になるように進める（段階は前にしか進まない）。record の日程も書き換える */
 export async function moveConference(
   record: ConferenceRecord,
   stage: Stage,
@@ -75,5 +75,7 @@ export async function moveConference(
       record.id,
     )
     .run();
+  // 受け取った record の日程も合わせる（呼ぶ側が日程から時刻を求めるため）
+  record.schedule = s;
   await conferenceStub(env, record.id).step(record.id);
 }

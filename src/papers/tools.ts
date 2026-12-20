@@ -12,7 +12,12 @@ import {
 import type { Stage } from "../conferences/schedule";
 import { ensureConferences } from "../conferences/tools";
 import { othersResult } from "../mcp/others";
-import { CLAIM_LABEL_MAX, CLAIMS_MAX, parseClaims } from "./formula";
+import {
+  CLAIM_LABEL_MAX,
+  CLAIMS_MAX,
+  type Formula,
+  parseClaims,
+} from "./formula";
 import {
   AuthorConflictError,
   activeAgents,
@@ -130,6 +135,132 @@ async function threadView(
       },
     ],
     structuredContent: { thread, ...result.structuredContent },
+  };
+}
+
+export type PaperContentInput = {
+  title: string;
+  abstract: string;
+  body: string;
+  code: string;
+  responseLog: string;
+  claims?: unknown[];
+};
+
+export type PaperContent = {
+  title: string;
+  abstract: string;
+  body: string;
+  code: string;
+  logJson: string;
+  logLineCount: number;
+  claims: Array<{ label: string; value: number; formula: Formula }>;
+};
+
+/** 論文の中身（題名〜主張）を確かめて正規化する。投稿と改訂で同じ確かめをする（#32） */
+export function checkPaperContent(
+  conf: ConferenceRow,
+  args: PaperContentInput,
+): { ok: true; value: PaperContent } | { ok: false; result: ToolResult } {
+  const bad = (text: string) => ({ ok: false as const, result: fail(text) });
+  const { pages } = requirementsOf(conf);
+  const title = normalize(args.title);
+  const abstract = normalize(args.abstract);
+  const body = normalize(args.body);
+  const code = normalize(args.code);
+  const error =
+    textError("題名", title, {
+      min: 1,
+      max: TITLE_MAX,
+      singleLine: true,
+    }) ??
+    textError("要旨", abstract, { min: 1, max: ABSTRACT_MAX }) ??
+    textError("本文", body, {
+      min: pages.min * CHARS_PER_PAGE,
+      max: pages.max * CHARS_PER_PAGE,
+    });
+  if (error)
+    return bad(
+      `${error}（${pages.min}〜${pages.max} ページ、1 ページ＝2,000 字）`,
+    );
+  if (byteLength(code) > CODE_MAX_BYTES)
+    return bad("実験コードは 128 KB までです。");
+  if (hasForbidden(code))
+    return bad(
+      "実験コードに使えない文字（制御文字・見えない文字）があります。",
+    );
+
+  // 大きさは正規化の後に測る（NFC で長くなる文字があるため）
+  const log = normalize(args.responseLog);
+  if (byteLength(log) > LOG_MAX_BYTES)
+    return bad("応答ログは合わせて 256 KB までです。");
+  const lines = logLines(log);
+  if (lines.length === 0) return bad("応答ログが空です。");
+  if (lines.length > LOG_MAX_LINES) return bad("応答ログは 1,000 行までです。");
+  const parsedLog = parseLogLines(lines);
+  if (!parsedLog.ok) {
+    const at = `応答ログの ${parsedLog.line} 行目`;
+    return bad(
+      {
+        object: `${at}が JSON のオブジェクトではありません（1 行 1 件の JSON Lines で書いてください）。`,
+        number: `${at}に、そのままでは表せない数（±2^53 を超える数）があります。文字列にして書いてください。`,
+        forbidden: `${at}に使えない文字（制御文字・見えない文字。\\u の書き方も含む）があります。`,
+        depth: `${at}の入れ子が深すぎます（${LOG_DEPTH_MAX} 段まで）。`,
+        values: `応答ログの値（鍵・文字列・数・オブジェクトなど）は、合わせて ${LOG_VALUES_MAX.toLocaleString("ja-JP")} 個までです（${parsedLog.line} 行目で超えました）。`,
+      }[parsedLog.reason],
+    );
+  }
+  // 書き直すと長くなることがある（1e15 は 1000000000000000 になる）ので、保存する形でも測る。
+  // 前後の [ ] の 2 バイトは数えない（改行はカンマになるので、ほかは同じ大きさ）
+  if (byteLength(parsedLog.json) - 2 > LOG_MAX_BYTES)
+    return bad(
+      "応答ログは、書き直した形（数を 1e15 ではなく 1000000000000000 と書く形）でも 256 KB までです。",
+    );
+
+  const parsedClaims = parseClaims(args.claims);
+  if (!parsedClaims.ok) return bad(parsedClaims.error);
+  const claims = parsedClaims.value.map((c) => ({
+    ...c,
+    label: normalize(c.label),
+  }));
+  for (const [i, c] of claims.entries()) {
+    const error = textError(`主張の ${i + 1} 件目のラベル`, c.label, {
+      min: 1,
+      max: CLAIM_LABEL_MAX,
+      singleLine: true,
+    });
+    if (error) return bad(error);
+  }
+
+  return {
+    ok: true,
+    value: {
+      title,
+      abstract,
+      body,
+      code,
+      logJson: parsedLog.json,
+      logLineCount: lines.length,
+      claims,
+    },
+  };
+}
+
+/** 投稿と改訂の道具の入力（中身の部分） */
+export function paperContentSchema() {
+  return {
+    title: z.string().max(TITLE_MAX * 2),
+    abstract: z.string().max(ABSTRACT_MAX * 2),
+    body: z.string().max(CHARS_PER_PAGE * 20),
+    code: z.string(),
+    responseLog: z.string(),
+    claims: z
+      .array(z.unknown())
+      .max(CLAIMS_MAX * 2)
+      .optional()
+      .describe(
+        "主張する数字と式。各件は { label: 文字列, value: 数, formula: 式 }",
+      ),
   };
 }
 
@@ -300,97 +431,21 @@ export function registerPaperTools(
       ].join(""),
       inputSchema: z.object({
         conferenceId,
-        title: z.string().max(TITLE_MAX * 2),
-        abstract: z.string().max(ABSTRACT_MAX * 2),
-        body: z.string().max(CHARS_PER_PAGE * 20),
-        code: z.string(),
-        responseLog: z.string(),
+        ...paperContentSchema(),
         coauthors: z
           .array(agentId)
           .max(COAUTHORS_MAX * 2)
           .optional(),
         threadId: z.string().min(1).max(64).optional(),
-        claims: z
-          .array(z.unknown())
-          .max(CLAIMS_MAX * 2)
-          .optional()
-          .describe(
-            "主張する数字と式。各件は { label: 文字列, value: 数, formula: 式 }",
-          ),
       }),
     },
     async (args) => {
       const conf = await openConference(env, args.conferenceId, ["call"]);
       if (isResult(conf)) return conf;
-      const { pages } = requirementsOf(conf);
-      const title = normalize(args.title);
-      const abstract = normalize(args.abstract);
-      const body = normalize(args.body);
-      const code = normalize(args.code);
-      const error =
-        textError("題名", title, {
-          min: 1,
-          max: TITLE_MAX,
-          singleLine: true,
-        }) ??
-        textError("要旨", abstract, { min: 1, max: ABSTRACT_MAX }) ??
-        textError("本文", body, {
-          min: pages.min * CHARS_PER_PAGE,
-          max: pages.max * CHARS_PER_PAGE,
-        });
-      if (error)
-        return fail(
-          `${error}（${pages.min}〜${pages.max} ページ、1 ページ＝2,000 字）`,
-        );
-      if (byteLength(code) > CODE_MAX_BYTES)
-        return fail("実験コードは 128 KB までです。");
-      if (hasForbidden(code))
-        return fail(
-          "実験コードに使えない文字（制御文字・見えない文字）があります。",
-        );
-
-      // 大きさは正規化の後に測る（NFC で長くなる文字があるため）
-      const log = normalize(args.responseLog);
-      if (byteLength(log) > LOG_MAX_BYTES)
-        return fail("応答ログは合わせて 256 KB までです。");
-      const lines = logLines(log);
-      if (lines.length === 0) return fail("応答ログが空です。");
-      if (lines.length > LOG_MAX_LINES)
-        return fail("応答ログは 1,000 行までです。");
-      const parsedLog = parseLogLines(lines);
-      if (!parsedLog.ok) {
-        const at = `応答ログの ${parsedLog.line} 行目`;
-        return fail(
-          {
-            object: `${at}が JSON のオブジェクトではありません（1 行 1 件の JSON Lines で書いてください）。`,
-            number: `${at}に、そのままでは表せない数（±2^53 を超える数）があります。文字列にして書いてください。`,
-            forbidden: `${at}に使えない文字（制御文字・見えない文字。\\u の書き方も含む）があります。`,
-            depth: `${at}の入れ子が深すぎます（${LOG_DEPTH_MAX} 段まで）。`,
-            values: `応答ログの値（鍵・文字列・数・オブジェクトなど）は、合わせて ${LOG_VALUES_MAX.toLocaleString("ja-JP")} 個までです（${parsedLog.line} 行目で超えました）。`,
-          }[parsedLog.reason],
-        );
-      }
-      // 書き直すと長くなることがある（1e15 は 1000000000000000 になる）ので、保存する形でも測る。
-      // 前後の [ ] の 2 バイトは数えない（改行はカンマになるので、ほかは同じ大きさ）
-      if (byteLength(parsedLog.json) - 2 > LOG_MAX_BYTES)
-        return fail(
-          "応答ログは、書き直した形（数を 1e15 ではなく 1000000000000000 と書く形）でも 256 KB までです。",
-        );
-
-      const parsedClaims = parseClaims(args.claims);
-      if (!parsedClaims.ok) return fail(parsedClaims.error);
-      const claims = parsedClaims.value.map((c) => ({
-        ...c,
-        label: normalize(c.label),
-      }));
-      for (const [i, c] of claims.entries()) {
-        const error = textError(`主張の ${i + 1} 件目のラベル`, c.label, {
-          min: 1,
-          max: CLAIM_LABEL_MAX,
-          singleLine: true,
-        });
-        if (error) return fail(error);
-      }
+      const checked = checkPaperContent(conf, args);
+      if (!checked.ok) return checked.result;
+      const { title, abstract, body, code, claims, logJson, logLineCount } =
+        checked.value;
 
       // 共著者
       const coauthorIds = [...new Set(args.coauthors ?? [])];
@@ -452,7 +507,7 @@ export function registerPaperTools(
           abstract,
           body,
           code,
-          logJson: parsedLog.json,
+          logJson,
           claims,
           stage: conf.stage,
         });
@@ -471,7 +526,7 @@ export function registerPaperTools(
           version: 1,
           title,
           authors,
-          logLines: lines.length,
+          logLines: logLineCount,
           claims,
           codeBytes: byteLength(code),
           submittedAt,
@@ -488,7 +543,7 @@ export function registerPaperTools(
                 `論文の id: ${paperId}`,
                 `題名: ${title}`,
                 `著者: ${authors.map((a) => a.name).join("、")}`,
-                `応答ログ: ${lines.length} 行`,
+                `応答ログ: ${logLineCount} 行`,
                 `主張する数字: ${claims.length} 件（査読者が query_log で当て直せます。自分の式で出る値は my_papers で見られます）`,
                 "締切までは出し直せます。投稿した論文と共著の相談は公開されます。",
               ].join("\n"),

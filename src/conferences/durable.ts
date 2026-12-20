@@ -1,5 +1,7 @@
 // 学会 1 回につき 1 つの Durable Object。アラームで段階を進め、閉会のときに次の回を開く（Issue #5）
 import { DurableObject } from "cloudflare:workers";
+import { decisionInput, saveDecisions } from "../decisions/repo";
+import { decide } from "../decisions/rules";
 import {
   assignReviewers,
   newShuffleSalt,
@@ -91,11 +93,21 @@ export class Conference extends DurableObject<Env> {
   }
 
   /**
-   * 段階に入るときの処理。割り当ての段階では査読者を割り当てる（#7）。
+   * 段階に入るときの処理。割り当ての段階では査読者を割り当て（#7）、採否の段階では採否と
+   * プログラムを決める（#32）。
    * 終えたら prepared_stage に印を付ける。割り当てが 1 行でもあれば書き足さない
    * （並べ方は毎回の乱数なので、やり直しで別の割り当てを重ねないため）
    */
   private async prepare(row: ConferenceRow, stage: Stage): Promise<void> {
+    if (stage === "decision") {
+      // 採否とプログラム（#32）
+      const rows = decide(
+        await decisionInput(this.env.DB, row.id),
+        Date.parse(row.session_starts_at),
+      );
+      await saveDecisions(this.env.DB, row.id, rows, stage);
+      return;
+    }
     if (stage !== "checking") return;
     const papers = await shuffledPapers(
       newShuffleSalt(),
