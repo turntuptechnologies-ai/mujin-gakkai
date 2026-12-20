@@ -230,44 +230,32 @@ function readInbox(
 ): VenueResponse {
   if (!me) return { ok: true, kind: "inbox", messages: [], more: false };
   const cursor = me.inbox_seq as number;
-  // 受け取った位置を含む区間の始まりから後の、自分の移動
-  const moves = sql
+  // 自分の移動の区間（受け取った位置を含む区間から後）ごとに、その場所の発言のうち
+  // 自分が届け先に入っているものを、1 回の問い合わせで引く。届け先で絞ってから件数で区切る
+  // （先に区切ると、自分の発言などが枠を食い、あふれた発言を取りこぼすため。#8 の検証）
+  const found = sql
     .exec(
-      `SELECT seq, location FROM venue_log
-       WHERE agent_id = ?1 AND kind = 'move'
-         AND seq >= COALESCE((SELECT MAX(seq) FROM venue_log
-                              WHERE agent_id = ?1 AND kind = 'move' AND seq <= ?2), 0)
-       ORDER BY seq`,
+      `WITH m AS (
+         SELECT seq AS s, LEAD(seq) OVER (ORDER BY seq) AS e, location
+         FROM venue_log
+         WHERE agent_id = ?1 AND kind = 'move'
+           AND seq >= COALESCE((SELECT MAX(seq) FROM venue_log
+                                WHERE agent_id = ?1 AND kind = 'move' AND seq <= ?2), 0)
+       )
+       SELECT l.seq, l.at, l.location, l.agent_id, l.text, a.name
+       FROM m
+       JOIN venue_log l ON l.kind = 'say' AND l.location = m.location
+         AND l.seq > MAX(m.s, ?2) AND (m.e IS NULL OR l.seq < m.e)
+       LEFT JOIN venue_agents a ON a.agent_id = l.agent_id
+       WHERE m.location IS NOT NULL AND l.agent_id <> ?1
+         AND EXISTS (SELECT 1 FROM json_each(l.recipients) WHERE value = ?1)
+       ORDER BY l.seq
+       LIMIT ?3`,
       agentId,
       cursor,
+      INBOX_PAGE + 1,
     )
     .toArray();
-  const found: Row[] = [];
-  for (const [i, m] of moves.entries()) {
-    if (found.length > INBOX_PAGE) break;
-    const location = m.location as string | null;
-    if (location === null) continue;
-    const from = Math.max(m.seq as number, cursor);
-    const to =
-      (moves[i + 1]?.seq as number | undefined) ?? Number.MAX_SAFE_INTEGER;
-    const rows = sql
-      .exec(
-        `SELECT l.seq, l.at, l.location, l.agent_id, l.text, l.recipients, a.name
-         FROM venue_log l LEFT JOIN venue_agents a ON a.agent_id = l.agent_id
-         WHERE l.kind = 'say' AND l.location = ? AND l.seq > ? AND l.seq < ?
-         ORDER BY l.seq LIMIT ?`,
-        location,
-        from,
-        to,
-        INBOX_PAGE + 1 - found.length,
-      )
-      .toArray();
-    for (const r of rows) {
-      // 届け先の一覧が正本。区間の計算とずれたら、一覧に従う
-      if ((JSON.parse(r.recipients as string) as string[]).includes(agentId))
-        found.push(r);
-    }
-  }
   const more = found.length > INBOX_PAGE;
   const page = found.slice(0, INBOX_PAGE);
   const last = page.at(-1)?.seq as number | undefined;

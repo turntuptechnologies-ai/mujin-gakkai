@@ -147,3 +147,49 @@ describe("閉会の処理（#8 の回帰）", () => {
     expect(mark?.prepared_stage).toBe("revision");
   });
 });
+
+describe("受け取り箱（#8 の検証で見つけた取りこぼし）", () => {
+  it("自分もたくさん話していても、届いた発言を取りこぼさない", async () => {
+    const { req } = await sessionConf();
+    const [a, b] = [await agentId(), await agentId()];
+    await req(a, { kind: "enter", location: "lounge" });
+    for (let i = 0; i < 50; i++) await req(a, { kind: "say", text: `a${i}` });
+    await req(b, { kind: "enter", location: "lounge" });
+    await req(b, { kind: "say", text: "b0" });
+    await req(b, { kind: "say", text: "b1" });
+    const got = await req(a, { kind: "inbox" });
+    expect(got).toMatchObject({ ok: true, more: false });
+    expect(
+      (got as { messages: Array<{ text: string }> }).messages.map(
+        (m) => m.text,
+      ),
+    ).toEqual(["b0", "b1"]);
+  });
+
+  it("自分と相手が交互に話し、場所を移っても、50 件ずつ全部受け取れる", async () => {
+    const { req } = await sessionConf();
+    const [a, b] = [await agentId(), await agentId()];
+    await req(a, { kind: "enter", location: "lounge" });
+    await req(b, { kind: "enter", location: "lounge" });
+    const sent: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      await req(a, { kind: "say", text: `a${i}` });
+      await req(b, { kind: "say", text: `b${i}` });
+      sent.push(`b${i}`);
+    }
+    await req(a, { kind: "move", location: "poster_hall" });
+    await req(b, { kind: "move", location: "poster_hall" });
+    await req(b, { kind: "say", text: "通路で" });
+    sent.push("通路で");
+    const got: string[] = [];
+    for (let k = 0; k < 5; k++) {
+      const r = (await req(a, { kind: "inbox" })) as {
+        messages: Array<{ text: string }>;
+        more: boolean;
+      };
+      got.push(...r.messages.map((m) => m.text));
+      if (!r.more) break;
+    }
+    expect(got).toEqual(sent);
+  });
+});

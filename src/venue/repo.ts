@@ -3,6 +3,8 @@ import type { ExportedRows } from "./room";
 
 /** 1 回の INSERT に載せる JSON の大きさのめやす（D1 の 1 文の大きさに収めるため） */
 const CHUNK_BYTES = 50_000;
+/** 1 回の batch にまとめる文の数（1 回分 約 1 MB） */
+const BATCH_STATEMENTS = 20;
 
 function chunks<T>(rows: T[]): T[][] {
   const out: T[][] = [];
@@ -58,11 +60,15 @@ export async function saveVenueRecord(
         .bind(conferenceId, JSON.stringify(part)),
     );
   }
-  for (const s of statements) await s.run();
-  await db
-    .prepare("UPDATE conferences SET prepared_stage = ? WHERE id = ?")
-    .bind(stage, conferenceId)
-    .run();
+  statements.push(
+    db
+      .prepare("UPDATE conferences SET prepared_stage = ? WHERE id = ?")
+      .bind(stage, conferenceId),
+  );
+  // D1 は 1 回の呼び出しで送れる問い合わせの数に上限がある（Free で 50）。batch は 1 と数えるので、
+  // BATCH_STATEMENTS 文ずつまとめて送る。印は最後の batch に入れる（全部を移し終えてから付く）
+  for (let i = 0; i < statements.length; i += BATCH_STATEMENTS)
+    await db.batch(statements.slice(i, i + BATCH_STATEMENTS));
 }
 
 /** 学会のポスターの番号（採否で決まったもの） */
