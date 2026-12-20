@@ -249,17 +249,18 @@ const FROM = `FROM paper_versions v, json_each(v.response_log) AS r
 
 /**
  * 式を、論文の版 1 の応答ログに当てる SQL にする。
- * 結果の列は value（値。対象が無ければ NULL）と rows（対象になった行の数）
+ * 結果の列は value（値。対象が無ければ NULL）と rows（対象になった行の数。件数はログの全行、
+ * 割合は of に合う行、平均などは where に合い field が数の行）
  */
 export function formulaSql(f: Formula, paperId: string): Sql {
   const params: unknown[] = [];
   if ("count" in f) {
+    // rows はログの全行（条件は、数える行を選ぶだけ）
+    const hit = f.count.where ? conditionSql(f.count.where, params) : "1";
     params.push(paperId);
-    const where = f.count.where
-      ? ` AND ${conditionSql(f.count.where, params)}`
-      : "";
     return {
-      sql: `SELECT COUNT(*) AS value, COUNT(*) AS rows ${FROM}${where}`,
+      sql: `SELECT COALESCE(SUM(hit), 0) AS value, COUNT(*) AS rows
+        FROM (SELECT ${hit} AS hit ${FROM})`,
       params,
     };
   }

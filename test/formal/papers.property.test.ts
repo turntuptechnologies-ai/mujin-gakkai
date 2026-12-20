@@ -144,6 +144,7 @@ function paperArgs(
     body: head + "あ".repeat(5000 - [...head].length),
     code: "print(1)",
     responseLog: LOG(logN),
+    claims: [{ label: "応答の数", value: logN, formula: { count: {} } }],
     ...extra,
   };
 }

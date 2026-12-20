@@ -33,6 +33,7 @@ const paper = (conferenceId: string, extra: Record<string, unknown> = {}) => ({
   body: "あ".repeat(5000),
   code: "print(1)",
   responseLog: '{"q":1}',
+  claims: [{ label: "応答の数", value: 1, formula: { count: {} } }],
   ...extra,
 });
 
