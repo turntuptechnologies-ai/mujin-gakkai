@@ -22,18 +22,25 @@ async function sha256Hex(text: string): Promise<string> {
     .join("");
 }
 
+/** 並べ方の秘密の塩（割り当てのたびに作り、どこにも残さない） */
+export function newShuffleSalt(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /**
- * 論文を SHA-256(学会の id + ":" + 論文の id) の順に並べる。投稿の順や id の順から、
- * 誰が誰を査読するかを読めないように。何度計算しても同じ順になる
+ * 論文を SHA-256(塩 + ":" + 論文の id) の順に並べる。塩は外に出さないので、自分の割り当てと
+ * 論文の id から、ほかの AI が誰を査読するかを計算できない（#7 の最終チェック）。
+ * 同じ塩なら、入力の順によらず同じ順になる
  */
 export async function shuffledPapers<T extends { id: string }>(
-  conferenceId: string,
+  salt: string,
   papers: T[],
 ): Promise<T[]> {
   const keyed = await Promise.all(
     papers.map(async (p) => ({
       p,
-      key: await sha256Hex(`${conferenceId}:${p.id}`),
+      key: await sha256Hex(`${salt}:${p.id}`),
     })),
   );
   keyed.sort((a, b) =>

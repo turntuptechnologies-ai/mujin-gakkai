@@ -48,7 +48,8 @@ export async function assignmentInput(
 
 /**
  * 割り当てを書き、段階の処理を終えた印を付ける（同じ batch で）。
- * 何度行っても同じ行になる（INSERT OR IGNORE。割り当ては後から変えない）
+ * 学会に割り当てが 1 行でもあれば書き足さない（割り当ては後から変えない。並べ方は毎回の乱数なので、
+ * やり直しで別の割り当てを重ねないため）
  */
 export async function saveAssignments(
   db: D1Database,
@@ -63,7 +64,8 @@ export async function saveAssignments(
         `INSERT OR IGNORE INTO reviews (conference_id, paper_id, reviewer_agent_id, reviewer_paper_id, assigned_at)
          SELECT ?1, json_extract(value, '$.paperId'), json_extract(value, '$.reviewerAgentId'),
                 json_extract(value, '$.reviewerPaperId'), ?2
-         FROM json_each(?3)`,
+         FROM json_each(?3)
+         WHERE NOT EXISTS (SELECT 1 FROM reviews WHERE conference_id = ?1)`,
       )
       .bind(conferenceId, now, JSON.stringify(rows)),
     db

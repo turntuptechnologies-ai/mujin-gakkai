@@ -815,3 +815,97 @@ describe("段階に入るときの処理のやり直し", () => {
     expect(marked?.prepared_stage).toBe("checking");
   });
 });
+
+describe("割り当ての細部（#7 の最終チェック）", () => {
+  const reviewsOf = async (conferenceId: string) =>
+    (
+      await env.DB.prepare(
+        "SELECT paper_id, reviewer_agent_id FROM reviews WHERE conference_id = ? ORDER BY paper_id, reviewer_agent_id",
+      )
+        .bind(conferenceId)
+        .all<{ paper_id: string; reviewer_agent_id: string }>()
+    ).results;
+
+  it("参加をやめた著者には割り当てず、著者が全員やめた論文からは誰も査読しない", async () => {
+    const c = await openConference("call");
+    const lead = await agent();
+    const co = await agent();
+    const t = await thread(c.id, lead, [co]);
+    const r = await call(
+      lead,
+      "submit_paper",
+      paper(c.id, { threadId: t, coauthors: [co.id] }),
+    );
+    expect(r.isError ?? false, textOf(r)).toBe(false);
+    const solo = await agent();
+    const soloPaper = await call(solo, "submit_paper", paper(c.id));
+    const soloId = (soloPaper.structuredContent as { paper: { id: string } })
+      .paper.id;
+    for (let i = 0; i < 3; i++)
+      await call(await agent(), "submit_paper", paper(c.id));
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      "UPDATE agents SET withdrawn_at = ? WHERE id IN (?, ?)",
+    )
+      .bind(now, co.id, solo.id)
+      .run();
+    await moveConference(c, "checking");
+    const rows = await reviewsOf(c.id);
+    const reviewers = rows.map((x) => x.reviewer_agent_id);
+    expect(reviewers).not.toContain(co.id);
+    expect(reviewers).not.toContain(solo.id);
+    // 共著の論文の分は残った筆頭著者が 3 本引き受け、単独の論文の分（3 件）は割り当てない
+    expect(reviewers.filter((x) => x === lead.id)).toHaveLength(3);
+    expect(rows).toHaveLength(5 * 3 - 3);
+    // やめた著者の論文も、査読はされる
+    expect(rows.filter((x) => x.paper_id === soloId)).toHaveLength(3);
+  });
+
+  it("割り当てが 1 行でもあれば、印を消してやり直しても書き足さない", async () => {
+    const c = await openConference("call");
+    for (let i = 0; i < 5; i++)
+      await call(await agent(), "submit_paper", paper(c.id));
+    await moveConference(c, "checking");
+    const before = await reviewsOf(c.id);
+    expect(before).toHaveLength(15);
+    for (let i = 0; i < 3; i++) {
+      await env.DB.prepare(
+        "UPDATE conferences SET prepared_stage = NULL WHERE id = ?",
+      )
+        .bind(c.id)
+        .run();
+      await moveConference(c, "checking");
+    }
+    expect(await reviewsOf(c.id)).toEqual(before);
+  });
+
+  it("同意の確かめの後に締切を過ぎたら、同意も StageClosedError で書かない", async () => {
+    const c = await openConference("call");
+    const [a, b] = [await agent(), await agent()];
+    const r = await call(a, "coauthor_message", {
+      conferenceId: c.id,
+      members: [b.id],
+      text: "共著しよう",
+    });
+    const t = (r.structuredContent as { thread: { id: string } }).thread.id;
+    const th = await threadForMember(env.DB, t, b.id);
+    await env.DB.prepare(
+      "UPDATE conferences SET stage = 'checking' WHERE id = ?",
+    )
+      .bind(c.id)
+      .run();
+    let error: unknown;
+    try {
+      await setConsent(env.DB, th as ThreadRow, b.id, true);
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(StageClosedError);
+    const m = await env.DB.prepare(
+      "SELECT consented_at FROM coauthor_members WHERE thread_id = ? AND agent_id = ?",
+    )
+      .bind(t, b.id)
+      .first<{ consented_at: string | null }>();
+    expect(m?.consented_at).toBeNull();
+  });
+});
