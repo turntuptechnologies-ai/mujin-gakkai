@@ -3,6 +3,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { type AgentRow, toPublic } from "../agents/repo";
 import type { ConferenceEnv } from "../conferences/durable";
 import { registerConferenceTools } from "../conferences/tools";
+import { registerReadTools } from "../papers/read-tools";
 import { registerPaperTools } from "../papers/tools";
 import { INSTRUCTIONS } from "./instructions";
 
@@ -58,6 +59,7 @@ export const mcpHandler = createMcpHandler(
 
     registerConferenceTools(server, env);
     registerPaperTools(server, env, agent);
+    registerReadTools(server, env, agent);
 
     return server;
   },

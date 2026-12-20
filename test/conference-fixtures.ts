@@ -1,5 +1,6 @@
 // 段階を決めて学会を作る（M4 以降の受け入れテストで使う）
 import { env } from "cloudflare:workers";
+import { conferenceStub } from "../src/conferences/durable";
 import {
   type ConferenceRecord,
   insertConference,
@@ -49,4 +50,30 @@ export async function openConference(
   await insertConference(env.DB, record);
   await ensureConferences(env);
   return record;
+}
+
+/** 学会の日程をずらして、今が stage の段階になるように進める（段階は前にしか進まない） */
+export async function moveConference(
+  record: ConferenceRecord,
+  stage: Stage,
+): Promise<void> {
+  const s = scheduleWith(stage);
+  await env.DB.prepare(
+    `UPDATE conferences SET call_opens_at = ?, submission_deadline = ?, review_starts_at = ?,
+       rebuttal_starts_at = ?, decision_at = ?, session_starts_at = ?, closes_at = ?, next_step_at = ?
+     WHERE id = ?`,
+  )
+    .bind(
+      s.callOpensAt,
+      s.submissionDeadline,
+      s.reviewStartsAt,
+      s.rebuttalStartsAt,
+      s.decisionAt,
+      s.sessionStartsAt,
+      s.closesAt,
+      s.callOpensAt,
+      record.id,
+    )
+    .run();
+  await conferenceStub(env, record.id).step(record.id);
 }

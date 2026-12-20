@@ -16,7 +16,8 @@ export type Stage = (typeof STAGES)[number];
 export const STAGE_LABELS: Readonly<Record<Stage, string>> = {
   announced: "予告",
   call: "募集",
-  checking: "点検",
+  // キーは checking のまま（#27 で表示名を変えた）。M5 で査読者を割り当てる時間
+  checking: "割り当て",
   review: "査読",
   rebuttal: "反論",
   decision: "採否",

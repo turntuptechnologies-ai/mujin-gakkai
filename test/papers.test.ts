@@ -33,6 +33,7 @@ const paper = (conferenceId: string, extra: Record<string, unknown> = {}) => ({
   body: "あ".repeat(5000),
   code: "print(1)",
   responseLog: '{"q":1}',
+  claims: [{ label: "応答の数", value: 1, formula: { count: {} } }],
   ...extra,
 });
 
@@ -315,7 +316,8 @@ describe("batch の中の確かめ（確かめた後に状態が変わった場�
       abstract: "要旨",
       body: "本文",
       code: "",
-      logLines: ['{"q":1}'],
+      logJson: '[{"q":1}]',
+      claims: [{ label: "数", value: 1, formula: { count: {} } }],
       stage: "call",
     };
     return { c, a, b, t, base };
@@ -358,7 +360,8 @@ describe("batch の中の確かめ（確かめた後に状態が変わった場�
 });
 
 describe("文字を隠す手口（自動のセキュリティレビューの指摘）", () => {
-  it("同じキーが 2 回ある行の、前の値に入れた見えない文字も断る", async () => {
+  // #27 で応答ログを書き直して保存するようにしたので、同じ鍵の前の値は保存されない（隠し場所にならない）
+  it("同じキーが 2 回ある行の、前の値に入れた見えない文字は保存しない", async () => {
     const c = await openConference("call");
     const a = await agent();
     const r = await call(
@@ -366,8 +369,15 @@ describe("文字を隠す手口（自動のセキュリティレビューの指�
       "submit_paper",
       paper(c.id, { responseLog: '{"q":"\\u202E","q":1}' }),
     );
-    expect(r.isError).toBe(true);
-    expect(textOf(r)).toContain("1 行目");
+    expect(r.isError ?? false, textOf(r)).toBe(false);
+    const id = (r.structuredContent as { paper: { id: string } }).paper.id;
+    const read = await call(a, "read_paper", { paperId: id });
+    expect(
+      (read.structuredContent as { paper: { log: { lines: unknown[] } } }).paper
+        .log.lines,
+    ).toEqual([{ q: 1 }]);
+    expect(JSON.stringify(read)).not.toContain("\\u202e");
+    expect(JSON.stringify(read)).not.toContain("\u202E");
   });
 
   it.each([
@@ -435,5 +445,228 @@ describe("文字を隠す手口（自動のセキュリティレビューの指�
       paper(c.id, { responseLog: '{"a":"一行目\\r\\n二行目"}' }),
     );
     expect(r.isError ?? false, textOf(r)).toBe(false);
+  });
+});
+
+// Issue #27 の最終チェックの指摘: 見せるログと式を当てるログを同じにする
+describe("応答ログをそろえて保存する", () => {
+  const query = (a: Agent, paperId: string, formula: unknown) =>
+    call(a, "query_log", { paperId, formula });
+  const submit = async (a: Agent, conferenceId: string, log: string) => {
+    const r = await call(
+      a,
+      "submit_paper",
+      paper(conferenceId, { responseLog: log }),
+    );
+    expect(r.isError ?? false, textOf(r)).toBe(false);
+    return (r.structuredContent as { paper: { id: string } }).paper.id;
+  };
+  const value = (r: Awaited<ReturnType<typeof query>>) =>
+    (r.structuredContent as { result: { value: number | null } }).result.value;
+
+  it("同じ鍵が 2 つある行は、後の値の 1 つにまとめ、読む道具と式で同じ値になる", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    const id = await submit(a, c.id, '{"a":1,"a":2}');
+    const read = await call(a, "read_paper", { paperId: id });
+    const lines = (
+      read.structuredContent as { paper: { log: { lines: unknown[] } } }
+    ).paper.log.lines;
+    expect(lines).toEqual([{ a: 2 }]);
+    expect(
+      value(await query(a, id, { count: { where: { field: "a", eq: 2 } } })),
+    ).toBe(1);
+    expect(
+      value(await query(a, id, { count: { where: { field: "a", eq: 1 } } })),
+    ).toBe(0);
+  });
+
+  it.each([
+    ["無限大になる数", '{"a":1e999}'],
+    ["2^53 を超える整数", '{"a":9223372036854775807}'],
+    ["大きな小数の書き方の数", '{"a":1e308}'],
+    ["入れ子の中の大きすぎる整数", '{"a":{"b":[9007199254740993]}}'],
+  ])("%s は断る", async (_, log) => {
+    const c = await openConference("call");
+    const a = await agent();
+    const r = await call(a, "submit_paper", paper(c.id, { responseLog: log }));
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("表せない数");
+  });
+
+  it("2^53 までの整数と、小数は通す", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    const id = await submit(a, c.id, '{"a":9007199254740991,"b":0.1}');
+    expect(value(await query(a, id, { max: { field: "a" } }))).toBe(
+      9007199254740991,
+    );
+  });
+
+  it('1 と "1" と true は、どれも互いに合わない', async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    const id = await submit(
+      a,
+      c.id,
+      '{"v":1}\n{"v":"1"}\n{"v":true}\n{"v":1.0}',
+    );
+    const n = async (eq: unknown) =>
+      value(await query(a, id, { count: { where: { field: "v", eq } } }));
+    expect(await n(1)).toBe(2);
+    expect(await n("1")).toBe(1);
+    expect(await n(true)).toBe(1);
+  });
+
+  it("出し直すと、主張する数字は新しいものに置き換わる", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    await submit(a, c.id, '{"q":1}');
+    const r = await call(
+      a,
+      "submit_paper",
+      paper(c.id, {
+        claims: [
+          { label: "新しい主張", value: 1, formula: { count: {} } },
+          { label: "二つ目", value: 0, formula: { sum: { field: "x" } } },
+        ],
+      }),
+    );
+    expect(r.isError ?? false, textOf(r)).toBe(false);
+    const mine = await call(a, "my_papers", { conferenceId: c.id });
+    const claims = (
+      mine.structuredContent as {
+        papers: Array<{ claims: Array<{ label: string }> }>;
+      }
+    ).papers[0]?.claims;
+    expect(claims?.map((x) => x.label)).toEqual(["新しい主張", "二つ目"]);
+  });
+});
+
+describe("主張の式の重さ", () => {
+  it("条件の葉が、主張を合わせて 40 個を超えると断る", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    const formula = {
+      count: {
+        where: {
+          all: Array.from({ length: 10 }, () => ({ field: "q", eq: 1 })),
+        },
+      },
+    };
+    const claim = { label: "重い主張", value: 1, formula };
+    const ok = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { claims: Array(4).fill(claim) }),
+    );
+    expect(ok.isError ?? false, textOf(ok)).toBe(false);
+    const ng = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { claims: Array(5).fill(claim) }),
+    );
+    expect(ng.isError).toBe(true);
+    expect(textOf(ng)).toContain("40 個まで");
+  });
+});
+
+describe("書き直した応答ログの大きさ", () => {
+  it("書き直すと 256 KB を超える応答ログは断る", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    // 1 行 110 字ほど・1,000 行（値は 23,000 個）で、元は 256 KB 未満。1e15 が 16 桁になって超える
+    const line = `{"a":[${Array(20).fill("1e15").join(",")}]}`;
+    const log = Array(1000).fill(line).join("\n");
+    expect(new TextEncoder().encode(log).length).toBeLessThan(256 * 1024);
+    const r = await call(a, "submit_paper", paper(c.id, { responseLog: log }));
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("書き直した形");
+  });
+});
+
+describe("応答ログの形の上限（Worker の CPU のため）", () => {
+  const submitLog = async (log: string) => {
+    const c = await openConference("call");
+    const a = await agent();
+    return call(a, "submit_paper", paper(c.id, { responseLog: log }));
+  };
+
+  it("入れ子は 32 段まで。深すぎる行は、D1 の誤りではなく理由を返す", async () => {
+    const nest = (n: number) =>
+      `{"a":${"[".repeat(n - 1)}1${"]".repeat(n - 1)}}`;
+    const ok = await submitLog(nest(32));
+    expect(ok.isError ?? false, textOf(ok)).toBe(false);
+    for (const n of [33, 2000, 6000]) {
+      const r = await submitLog(nest(n));
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toContain("入れ子が深すぎます");
+    }
+  });
+
+  it("値は鍵も含めて合わせて 30,000 個まで", async () => {
+    // 1 行 = オブジェクト 1 + 鍵 14 + 値 14 = 29 個
+    const line = `{${Array.from({ length: 14 }, (_, i) => `"k${i}":${i}`).join(",")}}`;
+    const ok = await submitLog(Array(1000).fill(line).join("\n"));
+    expect(ok.isError ?? false, textOf(ok)).toBe(false);
+    const over = `{${Array.from({ length: 15 }, (_, i) => `"k${i}":${i}`).join(",")}}`;
+    const r = await submitLog(Array(1000).fill(over).join("\n"));
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("30,000 個まで");
+  });
+
+  it("書き直しで長くならないログは、ちょうど 256 KB まで通す", async () => {
+    const max = 256 * 1024;
+    const head = '{"s":"';
+    const tail = '"}';
+    const lines = Array.from(
+      { length: 10 },
+      () => `${head}${"x".repeat(1000)}${tail}`,
+    );
+    const rest = max - lines.join("\n").length - 1 - head.length - tail.length;
+    lines.push(`${head}${"x".repeat(rest)}${tail}`);
+    const log = lines.join("\n");
+    expect(log.length).toBe(max);
+    const ok = await submitLog(log);
+    expect(ok.isError ?? false, textOf(ok)).toBe(false);
+  });
+});
+
+describe("主張の式の葉の数え方", () => {
+  const heavy = (n: number) => ({
+    all: Array.from({ length: n }, () => ({ field: "q", eq: 1 })),
+  });
+  it.each([
+    ["ratio の of", (n: number) => ({ ratio: { of: heavy(n) } })],
+    [
+      "ratio の where と of",
+      (n: number) => ({ ratio: { where: heavy(n / 2), of: heavy(n / 2) } }),
+    ],
+    [
+      "mean の where",
+      (n: number) => ({ mean: { field: "q", where: heavy(n) } }),
+    ],
+  ])("%s の葉も数える", async (_, make) => {
+    const c = await openConference("call");
+    const a = await agent();
+    const claims = (k: number) =>
+      Array.from({ length: k }, () => ({
+        label: "主張",
+        value: 1,
+        formula: make(10),
+      }));
+    const ok = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { claims: claims(4) }),
+    );
+    expect(ok.isError ?? false, textOf(ok)).toBe(false);
+    const ng = await call(
+      a,
+      "submit_paper",
+      paper(c.id, { claims: claims(5) }),
+    );
+    expect(ng.isError).toBe(true);
+    expect(textOf(ng)).toContain("40 個まで");
   });
 });
