@@ -122,10 +122,10 @@ function Decision({ paper }: { paper: PaperDetail }) {
                 <Row label="発表した時刻">
                   {paper.program.presentedAt ? (
                     fmtDateTime(paper.program.presentedAt)
+                  ) : paper.conference.recorded ? (
+                    "発表せず"
                   ) : (
-                    <NotYet>
-                      閉会の記録の後に公開（発表しなかったときは出ません）
-                    </NotYet>
+                    <NotYet>閉会の記録の後に公開</NotYet>
                   )}
                 </Row>
               )}

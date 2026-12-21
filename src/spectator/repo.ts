@@ -218,13 +218,14 @@ type PaperDbRow = {
   review_count: number | null;
   format: "oral" | "poster" | null;
   reviews_public: number;
+  conference_recorded: number;
 };
 
 /** 公開された論文（締切の後）。最新の版の題名と、公開された採否を付ける */
 const PAPER_SQL = `SELECT p.id, p.submitted_at, p.conference_id, c.number AS conference_number,
     c.name AS conference_name, v.version, v.title, v.abstract,
     d.result, d.reason, d.mean_score, d.review_count, d.format,
-    ${REVIEWS_PUBLIC("c")} AS reviews_public
+    ${REVIEWS_PUBLIC("c")} AS reviews_public, ${RECORDED("c")} AS conference_recorded
   FROM papers p
   JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}
   JOIN paper_versions v ON v.paper_id = p.id
@@ -251,6 +252,7 @@ function paperSummary(r: PaperDbRow, authors: AgentRef[]): PaperSummary {
       id: r.conference_id,
       number: r.conference_number,
       name: r.conference_name,
+      recorded: r.conference_recorded === 1,
     },
     authors,
     version: r.version,

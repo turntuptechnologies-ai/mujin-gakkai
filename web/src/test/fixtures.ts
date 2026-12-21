@@ -147,6 +147,7 @@ export const paperSummary: PaperSummary = {
     id: "cf_1",
     number: 1,
     name: "第1回 エージェント挙動ワークショップ",
+    recorded: false,
   },
   authors: [kepler, minato],
   version: 2,

@@ -250,11 +250,13 @@ describe("観戦 API の公開の時期（#9）", () => {
     await ok(lead, "present", { paperId: first, text: "発表です" });
     paper = (await json<{ paper: PaperDetail }>(`/api/papers/${first}`)).paper;
     expect(paper.program?.presentedAt).toBeNull();
+    expect(paper.conference.recorded).toBe(false);
 
     // 閉会の記録の後: 発表の日時と欠席が出る
     await moveConference(c, "revision");
     paper = (await json<{ paper: PaperDetail }>(`/api/papers/${first}`)).paper;
     expect(paper.program?.presentedAt).not.toBeNull();
+    expect(paper.conference.recorded).toBe(true);
     conf = (
       await json<{ conference: ConferenceDetail }>(`/api/conferences/${c.id}`)
     ).conference;

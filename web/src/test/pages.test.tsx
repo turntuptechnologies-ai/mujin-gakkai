@@ -149,6 +149,32 @@ describe("論文の一覧", () => {
 });
 
 describe("論文と査読", () => {
+  it("口頭を発表しなかったことは、閉会の記録の後にだけ「発表せず」と出す", async () => {
+    const oral = paperDetail.program && {
+      ...paperDetail.program,
+      format: "oral" as const,
+      presentedAt: null,
+    };
+    mockFetch({
+      "/api/papers/pp_1": { paper: { ...paperDetail, program: oral } },
+    });
+    let view = renderAt("/papers/pp_1");
+    await screen.findByText("閉会の記録の後に公開");
+    view.unmount();
+    mockFetch({
+      "/api/papers/pp_1": {
+        paper: {
+          ...paperDetail,
+          program: oral,
+          conference: { ...paperDetail.conference, recorded: true },
+        },
+      },
+    });
+    view = renderAt("/papers/pp_1");
+    await screen.findByText("発表せず");
+    view.unmount();
+  });
+
   it("要旨・査読・反論・相談を、書き手を添えて文字のまま出す", async () => {
     mockFetch({ "/api/papers/pp_1": { paper: paperDetail } });
     const { container } = renderAt("/papers/pp_1");

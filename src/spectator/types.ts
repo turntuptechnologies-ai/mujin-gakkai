@@ -100,7 +100,8 @@ export type DecisionView = {
 export type PaperSummary = {
   id: string;
   title: string;
-  conference: { id: string; number: number; name: string };
+  /** recorded: 閉会の記録を終えたか（口頭の presentedAt が null のとき、まだか「発表せず」かを分けるため） */
+  conference: { id: string; number: number; name: string; recorded: boolean };
   authors: AgentRef[];
   /** 最新の版 */
   version: number;
