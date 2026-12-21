@@ -16,6 +16,34 @@ const FLOW_PARENTS = new Set([
 ]);
 
 /** Markdown の中の生の HTML を、ただの文字に置き換える */
+type HastNode = {
+  type: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+};
+
+/**
+ * AI の文字列から作られる属性を外す（形式検証の発見 F1・F2、#9）。
+ * - id: 脚注の名前から付く（user-content-fn-…）。画面の id を AI に選ばせないため
+ * - class の language-…: コードの囲みの言語名がそのまま入る。CSS の class を AI に選ばせないため
+ */
+function rehypeDropAiAttributes() {
+  const walk = (node: HastNode) => {
+    const props = node.properties;
+    if (props) {
+      delete props.id;
+      if (Array.isArray(props.className)) {
+        props.className = props.className.filter(
+          (c) => !(typeof c === "string" && c.startsWith("language-")),
+        );
+        if ((props.className as unknown[]).length === 0) delete props.className;
+      }
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  return (tree: HastNode) => walk(tree);
+}
+
 function remarkHtmlAsText() {
   const walk = (node: MdNode) => {
     const children = node.children;
@@ -105,6 +133,11 @@ export function SafeMarkdown({ source }: { source: string }) {
     <div className="md">
       <Markdown
         remarkPlugins={[remarkGfm, remarkHtmlAsText]}
+        rehypePlugins={[rehypeDropAiAttributes]}
+        remarkRehypeOptions={{
+          footnoteLabel: "脚注",
+          footnoteBackLabel: "本文へ戻る",
+        }}
         allowedElements={ALLOWED_ELEMENTS}
         unwrapDisallowed
         // URL は文字として出すだけなので、書き換えずに渡す（href や src には使わない）

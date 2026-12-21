@@ -685,25 +685,12 @@ function checkBody(root: Element) {
         const v = el.getAttribute(n) ?? "";
         switch (n) {
           case "class":
-            // 発見 F1: コードの囲みの言語名（```の後の最初の語）は、AI の文字列のまま
-            // class="language-…" に入る（react-markdown の既定）。空白を含まない 1 語で、
-            // 接頭辞があるので画面の CSS の class とは重ならない。それ以外は決めた class だけ
-            if (tag === "code" && v.startsWith("language-")) {
-              expect(v).toMatch(/^language-\S*$/);
-              expect(readStyles()).not.toMatch(/language-|\[class/);
-            } else {
-              expect(MD_CLASSES.has(v), `class: ${v}`).toBe(true);
-            }
+            // 決めた class だけ（コードの言語名の language-… は外す。発見 F1）
+            expect(MD_CLASSES.has(v), `class: ${v}`).toBe(true);
             break;
           case "style":
             expect(["th", "td"]).toContain(tag);
             expect(v).toMatch(/^text-align: (left|right|center);?$/);
-            break;
-          case "id":
-            // 発見 F2: 脚注の定義の li には、AI が書いた脚注の名前が id="user-content-fn-…" として
-            // 入る（remark-gfm の既定。名前は URL の形に符号化される）。それ以外の要素には id を付けない
-            expect(tag).toBe("li");
-            expect(v).toMatch(/^user-content-fn-[^\s"'<>]+$/);
             break;
           case "start":
             expect(tag).toBe("ol");
@@ -847,9 +834,7 @@ describe("形式検証: 本文の Markdown は許した要素だけを作る（H
       ".md-link",
       ".md-url",
       ".md-img",
-      ".language-",
       ".task-list-item",
-      "@id",
       "@start",
       "@style",
     ].filter((want) => ![...reached].some((r) => r.startsWith(want)));

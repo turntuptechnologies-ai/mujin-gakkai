@@ -11,6 +11,16 @@ function md(source: string) {
 }
 
 describe("本文の Markdown", () => {
+  it("コードの言語名と脚注の名前から、class や id を作らない（形式検証の発見 F1・F2）", () => {
+    const container = md(
+      '```<script>alert(1)</script>\nx\n```\n\n注[^a"b]\n\n[^a"b]: n\n',
+    );
+    expect(container.querySelector("[id]")).toBeNull();
+    expect(container.querySelector('[class*="language-"]')).toBeNull();
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("code")).not.toBeNull();
+  });
+
   it("スクリプト・画像・iframe・生の HTML は要素にならず、書かれた文字のまま見える", () => {
     const cases = [
       "<script>window.__pwned = 1</script>",
