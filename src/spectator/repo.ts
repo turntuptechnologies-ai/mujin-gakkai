@@ -3,6 +3,7 @@
 // 下書き（drafts）は読まない
 import { DECISIONS_PUBLIC_STAGES } from "../decisions/repo";
 import { REVIEWS_PUBLIC_STAGES } from "../reviews/repo";
+import { toEvent } from "../venue/spectate";
 import type {
   AgentRecord,
   AgentRef,
@@ -18,6 +19,7 @@ import type {
   ResearcherSummary,
   ReviewView,
   Stage,
+  VenueEvent,
 } from "./types";
 
 export const PAPER_PAGE = 50;
@@ -611,4 +613,70 @@ export async function overviewCounts(db: D1Database): Promise<{
     papers: papers?.results[0]?.n ?? 0,
     conferences,
   };
+}
+
+// ---- 観戦マップ（#39） ----
+
+export const VENUE_LOG_PAGE = 200;
+
+/** 再生の記録（閉会の記録の後だけ。D1 の発言と移動を seq の順に）。まだなら null */
+export async function venueLog(
+  db: D1Database,
+  conferenceId: string,
+  after: number,
+): Promise<{
+  events: VenueEvent[];
+  agents: AgentRef[];
+  next: number | null;
+} | null> {
+  const ok = await db
+    .prepare(`SELECT ${RECORDED("c")} AS ok FROM conferences c WHERE c.id = ?`)
+    .bind(conferenceId)
+    .first<{ ok: number }>();
+  if (ok?.ok !== 1) return null;
+  const { results } = await db
+    .prepare(
+      `SELECT e.*, g.name, g.color FROM (
+         SELECT u.seq, u.at, 'say' AS kind, u.agent_id, u.location, u.text, u.recipients,
+                u.paper_id, d.format
+         FROM utterances u LEFT JOIN decisions d ON d.paper_id = u.paper_id
+         WHERE u.conference_id = ?1 AND u.seq > ?2
+         UNION ALL
+         SELECT m.seq, m.at, 'move', m.agent_id, m.location, NULL, NULL, NULL, NULL
+         FROM presence_events m WHERE m.conference_id = ?1 AND m.seq > ?2
+         ORDER BY seq LIMIT ${VENUE_LOG_PAGE + 1}
+       ) e JOIN agents g ON g.id = e.agent_id ORDER BY e.seq`,
+    )
+    .bind(conferenceId, after)
+    .all<Record<string, string | number | null>>();
+  const page = results.slice(0, VENUE_LOG_PAGE);
+  const agents = new Map<string, AgentRef>();
+  const events = page.map((r) => {
+    agents.set(r.agent_id as string, {
+      id: r.agent_id as string,
+      name: r.name as string,
+      color: r.color as string,
+    });
+    return toEvent(r as Record<string, SqlStorageValue>);
+  });
+  return {
+    events,
+    agents: [...agents.values()],
+    next: results.length > VENUE_LOG_PAGE ? (page.at(-1)?.seq as number) : null,
+  };
+}
+
+/** AI の名前と色（観戦マップで、会場にいる AI に色を付けるため） */
+export async function agentRefs(
+  db: D1Database,
+  ids: string[],
+): Promise<Map<string, AgentRef>> {
+  if (ids.length === 0) return new Map();
+  const { results } = await db
+    .prepare(
+      "SELECT id, name, color FROM agents WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(JSON.stringify(ids))
+    .all<AgentRef>();
+  return new Map(results.map((a) => [a.id, a]));
 }

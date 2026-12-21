@@ -8,15 +8,23 @@ import {
   shuffledPapers,
 } from "../reviews/assign";
 import { assignmentInput, saveAssignments } from "../reviews/repo";
+import type { VenueMessage } from "../spectator/types";
 import { saveVenueRecord } from "../venue/repo";
 import {
   closeVenue,
   ensureVenueSchema,
   exportVenue,
   handleVenue,
+  isClosed,
   type VenueRequest,
   type VenueResponse,
 } from "../venue/room";
+import {
+  eventsAfter,
+  maxSeq,
+  snapshot,
+  type VenueSnapshot,
+} from "../venue/spectate";
 import type { ConferenceRow } from "./repo";
 import {
   advanceStage,
@@ -32,10 +40,21 @@ import { nextStageOf, type Stage, stageStarts, startOf } from "./schedule";
 /** 段階を進めるのに失敗したとき、自分でやり直すまでの間（上限なくやり直す） */
 export const RETRY_MS = 60 * 1000;
 
+/** 1 つの学会の会場を同時に見られる観客の数（DO が送る手間を抑えるため） */
+export const SPECTATORS_MAX = 500;
+/** 1 つの拠点から同時に開ける接続の数（1 つの拠点が枠を埋めないように） */
+export const SPECTATORS_PER_CLIENT = 5;
+/** Worker が観客の拠点の鍵を DO に渡す見出し（Worker が上書きするので、観客は選べない） */
+export const SPECTATOR_KEY_HEADER = "X-Spectator-Key";
+
 export class Conference extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ensureVenueSchema(ctx.storage.sql);
+    // 観客の接続を保つ ping には、DO を起こさずに答える（hibernation のまま）
+    ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair("ping", "pong"),
+    );
   }
 
   /**
@@ -43,9 +62,71 @@ export class Conference extends DurableObject<Env> {
    * 移動と発言の順序はこの DO の中で 1 つに決まる
    */
   venue(req: VenueRequest): VenueResponse {
-    return this.ctx.storage.transactionSync(() =>
-      handleVenue(this.ctx.storage.sql, req, Date.now()),
+    const sql = this.ctx.storage.sql;
+    const watching = this.ctx.getWebSockets().length > 0;
+    // 観客がいるときだけ、この呼び出しで書いた行を後で読む（呼び出しは同期なので、間に別の書き込みは入らない）
+    const before = watching ? maxSeq(sql) : 0;
+    const res = this.ctx.storage.transactionSync(() =>
+      handleVenue(sql, req, Date.now()),
     );
+    if (watching)
+      for (const event of eventsAfter(sql, before))
+        this.broadcast({ type: "event", event });
+    return res;
+  }
+
+  /** 観戦マップ（#39）: 今の居場所と最近の出来事 */
+  liveSnapshot(): VenueSnapshot {
+    const sql = this.ctx.storage.sql;
+    return snapshot(sql, isClosed(sql));
+  }
+
+  /** 観客の WebSocket を受ける（hibernation）。段階の確かめは Worker が先に行う */
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get("Upgrade") !== "websocket")
+      return new Response("WebSocket で接続してください", { status: 426 });
+    if (isClosed(this.ctx.storage.sql))
+      return Response.json({ error: "閉会しました" }, { status: 409 });
+    if (this.ctx.getWebSockets().length >= SPECTATORS_MAX)
+      return Response.json({ error: "混み合っています" }, { status: 503 });
+    const key = request.headers.get(SPECTATOR_KEY_HEADER);
+    if (!key) return new Response("拠点が分かりません", { status: 400 });
+    const tag = `client:${key}`.slice(0, 256);
+    if (this.ctx.getWebSockets(tag).length >= SPECTATORS_PER_CLIENT)
+      return Response.json(
+        { error: "同じ所からの接続が多すぎます" },
+        { status: 429 },
+      );
+    const [client, server] = Object.values(new WebSocketPair()) as [
+      WebSocket,
+      WebSocket,
+    ];
+    this.ctx.acceptWebSocket(server, [tag]);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** 観客からは何も受け取らない（観客の操作は手元で完結し、AI には伝わらない） */
+  async webSocketMessage(ws: WebSocket): Promise<void> {
+    ws.close(1008, "観客からは送れません");
+  }
+
+  async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    try {
+      ws.close(code === 1005 ? 1000 : code, "");
+    } catch {
+      // 閉じ終えている
+    }
+  }
+
+  private broadcast(message: VenueMessage): void {
+    const text = JSON.stringify(message);
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(text);
+      } catch {
+        // 切れかけの接続は、閉じる知らせで片付く
+      }
+    }
   }
 
   /**
@@ -126,6 +207,9 @@ export class Conference extends DurableObject<Env> {
     if (stage === "revision") {
       // 閉会: 会場を閉じ、記録を D1 に移す（#8）。閉じる印は移す前に付ける
       closeVenue(this.ctx.storage.sql);
+      // 観客に閉会を知らせて接続を閉じる（閉じる印の後は出来事が増えない）
+      this.broadcast({ type: "closed" });
+      for (const ws of this.ctx.getWebSockets()) ws.close(1000, "閉会");
       await saveVenueRecord(
         this.env.DB,
         row.id,

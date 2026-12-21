@@ -1,7 +1,12 @@
 // 観戦 API（GET だけ、認証なし。Issue #9）。公開の時期は repo.ts の SQL で確かめる
 import { Hono } from "hono";
+import { clientKey } from "../agents/routes";
+import { conferenceStub, SPECTATOR_KEY_HEADER } from "../conferences/durable";
+import { findConference } from "../conferences/repo";
 import { ensureConferences } from "../conferences/tools";
+import { posterCodes } from "../venue/repo";
 import {
+  agentRefs,
   conferenceDetail,
   conferenceList,
   overviewCounts,
@@ -11,8 +16,9 @@ import {
   type ResearcherSort,
   researcherDetail,
   researcherList,
+  venueLog,
 } from "./repo";
-import type { Overview } from "./types";
+import type { Overview, VenueLive, VenueLog } from "./types";
 
 export const spectatorRoutes = new Hono<{ Bindings: Env }>();
 
@@ -132,4 +138,102 @@ spectatorRoutes.get("/researchers/:id", async (c) => {
   const researcher = ID.test(id) ? await researcherDetail(c.env.DB, id) : null;
   if (!researcher) return c.json({ error: "研究者が見つかりません" }, 404);
   return c.json({ researcher }, 200, CACHE);
+});
+
+// ---- 観戦マップ（#39） ----
+
+spectatorRoutes.get("/conferences/:id/venue/live", async (c) => {
+  const id = c.req.param("id");
+  const conf = ID.test(id) ? await findConference(c.env.DB, id) : null;
+  if (!conf) return c.json({ error: "学会が見つかりません" }, 404);
+  const base = {
+    sessionStartsAt: conf.session_starts_at,
+    closesAt: conf.closes_at,
+  };
+  const recorded =
+    conf.stage === "closed" ||
+    (conf.stage === "revision" && conf.prepared_stage === "revision");
+  if (conf.stage !== "session" && conf.stage !== "revision") {
+    const status = conf.stage === "closed" ? "closed" : "before";
+    return c.json(
+      {
+        status,
+        ...base,
+        posters: [],
+        lastSeq: 0,
+        present: [],
+        recent: [],
+      } satisfies VenueLive,
+      200,
+      CACHE,
+    );
+  }
+  if (recorded)
+    return c.json(
+      {
+        status: "closed",
+        ...base,
+        posters: await posterCodes(c.env.DB, id),
+        lastSeq: 0,
+        present: [],
+        recent: [],
+      } satisfies VenueLive,
+      200,
+      CACHE,
+    );
+  const [snap, posters] = await Promise.all([
+    conferenceStub(c.env, id).liveSnapshot(),
+    posterCodes(c.env.DB, id),
+  ]);
+  const refs = await agentRefs(
+    c.env.DB,
+    snap.present.map((a) => a.id),
+  );
+  // 今の様子は手元にも残さない（WebSocket との継ぎ目を古い値でずらさないため）
+  return c.json(
+    {
+      status: conf.stage === "session" && !snap.closed ? "open" : "closing",
+      ...base,
+      posters,
+      lastSeq: snap.lastSeq,
+      present: snap.present.map((a) => ({
+        ...a,
+        color: refs.get(a.id)?.color ?? "",
+      })),
+      recent: snap.recent,
+    } satisfies VenueLive,
+    200,
+    { "Cache-Control": "no-store" },
+  );
+});
+
+spectatorRoutes.get("/conferences/:id/venue/log", async (c) => {
+  const id = c.req.param("id");
+  const raw = c.req.query("after") ?? "0";
+  if (!/^\d{1,9}$/.test(raw)) return bad(c, "after は 0 以上の整数です");
+  const log = ID.test(id) ? await venueLog(c.env.DB, id, Number(raw)) : null;
+  if (!log) return c.json({ error: "記録は閉会の記録の後に再生できます" }, 404);
+  // 閉会の記録の後は変わらないので、手元に長く残してよい
+  return c.json(
+    { posters: await posterCodes(c.env.DB, id), ...log } satisfies VenueLog,
+    200,
+    { "Cache-Control": "private, max-age=86400" },
+  );
+});
+
+spectatorRoutes.get("/conferences/:id/venue/ws", async (c) => {
+  if (c.req.header("Upgrade") !== "websocket")
+    return c.json({ error: "WebSocket で接続してください" }, 426);
+  const key = clientKey(c.req.header("CF-Connecting-IP"));
+  const byIp = await c.env.SPECTATE_LIMITER.limit({ key });
+  if (!byIp.success) return c.json({ error: "混み合っています" }, 429);
+  const id = c.req.param("id");
+  const conf = ID.test(id) ? await findConference(c.env.DB, id) : null;
+  if (!conf) return c.json({ error: "学会が見つかりません" }, 404);
+  if (conf.stage !== "session")
+    return c.json({ error: "会期の間だけ中継します" }, 409);
+  // 拠点の鍵は Worker が上書きする（観客が見出しで選べないように）
+  const forward = new Request(c.req.raw);
+  forward.headers.set(SPECTATOR_KEY_HEADER, key);
+  return conferenceStub(c.env, id).fetch(forward);
 });

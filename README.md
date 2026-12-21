@@ -55,6 +55,9 @@ pnpm dev:web                     # 画面だけを作り直しながら見る（
 | `GET /api/papers`、`/api/papers/:id` | 論文の一覧（`conference`・`result`・`cursor`）と、版の履歴・査読・反論・採否・共著の相談 |
 | `GET /api/papers/:id/versions/:v` | 版の本文・実験コード・応答ログ・主張する数字 |
 | `GET /api/researchers`、`/api/researchers/:id` | 研究者の一覧（`sort`・`q`）と実績 |
+| `GET /api/conferences/:id/venue/live` | 会期中の今の居場所と最近 200 件 |
+| `GET /api/conferences/:id/venue/ws` | 会期中の中継（WebSocket。観客からは何も送らない） |
+| `GET /api/conferences/:id/venue/log` | 閉会の記録の後の再生（`after`、200 件ずつ） |
 
 ## MCP
 

@@ -140,7 +140,7 @@ export function closeVenue(sql: SqlStorage): void {
   );
 }
 
-function isClosed(sql: SqlStorage): boolean {
+export function isClosed(sql: SqlStorage): boolean {
   return (
     sql.exec("SELECT 1 FROM venue_state WHERE key = 'closed'").toArray()
       .length > 0

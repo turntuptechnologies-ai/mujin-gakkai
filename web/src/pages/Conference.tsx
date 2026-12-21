@@ -19,7 +19,7 @@ import {
   STAGE_ORDER,
   stageColor,
 } from "../lib/format";
-import { paperPath } from "../lib/paths";
+import { mapPath, paperPath } from "../lib/paths";
 
 /** 1 ページ＝2,000 字 */
 export const CHARS_PER_PAGE = 2000;
@@ -129,7 +129,7 @@ export function Conference() {
               <p className="note">{c.theme}</p>
             </div>
             <Cmds>
-              <Cmd to="/map" go>
+              <Cmd to={mapPath(c.id)} go>
                 マップで観戦する
               </Cmd>
             </Cmds>

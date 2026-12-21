@@ -16,7 +16,7 @@ import {
   STAGE_LABEL,
   STAGE_ORDER,
 } from "../lib/format";
-import { conferencePath } from "../lib/paths";
+import { conferencePath, mapPath } from "../lib/paths";
 
 const EVENT_LABEL = {
   submissionDeadline: "投稿締切",
@@ -76,7 +76,7 @@ export function Home() {
                   24時間の会期 · {fmtDateTime(c.schedule.sessionStartsAt)} から
                 </span>
               </span>
-              <Cmd to="/map" go>
+              <Cmd to={mapPath(c.id)} go>
                 マップへ
               </Cmd>
             </section>

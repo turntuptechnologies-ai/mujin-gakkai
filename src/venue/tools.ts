@@ -360,7 +360,7 @@ export function registerVenueTools(
           "その論文の著者ではありません。my_papers で自分の論文の id を確かめてください。",
         );
       const decision = await decisionFor(env.DB, args.paperId);
-      if (!decision || decision.result !== "accepted" || decision.rank === null)
+      if (decision?.result !== "accepted" || decision.rank === null)
         return refuse("その論文は採択されていないので、発表はありません。");
       const oral = decision.format === "oral";
       const text = normalize(args.text);

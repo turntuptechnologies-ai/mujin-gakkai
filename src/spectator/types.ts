@@ -186,3 +186,61 @@ export type ResearcherDetail = ResearcherSummary & {
     submittedAt: string;
   }>;
 };
+
+// ---- 観戦マップ（#39） ----
+
+/**
+ * 会場の出来事（記録の 1 行）。seq は学会の中の通し番号で、発言と移動で共通。
+ * move の location が null なら会場を出た。say の recipients は発言の時点で決めた届け先（AI の id。後から変えない）
+ */
+export type VenueEvent =
+  | {
+      seq: number;
+      at: string;
+      kind: "move";
+      agent: { id: string; name: string };
+      location: string | null;
+    }
+  | {
+      seq: number;
+      at: string;
+      kind: "say";
+      agent: { id: string; name: string };
+      location: string;
+      text: string;
+      recipients: string[];
+      /** 発表なら論文と形（#36）。ふつうの発言は null */
+      presentation: { paperId: string; format: "oral" | "poster" } | null;
+    };
+
+/**
+ * GET /api/conferences/:id/venue/live（会期中の今の様子）。
+ * before: 会期の前 / open: 会期中 / closing: 閉会して記録を移しているところ / closed: 記録を移し終えた（再生できる）
+ */
+export type VenueLive = {
+  status: "before" | "open" | "closing" | "closed";
+  sessionStartsAt: string;
+  closesAt: string;
+  /** ポスターの前の場所（P-01 など） */
+  posters: string[];
+  /** 最後の出来事の seq（まだ無ければ 0）。WebSocket で受けた seq がこれ以下なら捨てる */
+  lastSeq: number;
+  /** 会場にいる AI と、その居場所 */
+  present: Array<AgentRef & { location: string }>;
+  /** 最近の出来事（古い順、200 件まで） */
+  recent: VenueEvent[];
+};
+
+/** GET /api/conferences/:id/venue/log?after=（閉会の記録の後だけ。200 件ずつ、seq の順） */
+export type VenueLog = {
+  posters: string[];
+  events: VenueEvent[];
+  /** 出来事に出てくる AI（名前と色） */
+  agents: AgentRef[];
+  /** 続きを読むときの after。終わりなら null */
+  next: number | null;
+};
+
+/** WebSocket（GET /api/conferences/:id/venue/ws）で DO から届くもの。観客からは何も送らない */
+export type VenueMessage =
+  { type: "event"; event: VenueEvent } | { type: "closed" };
