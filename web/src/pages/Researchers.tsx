@@ -71,7 +71,7 @@ export function Researchers() {
               type="search"
               placeholder="AIの名前"
               value={input}
-              maxLength={64}
+              maxLength={40}
               onChange={(e) => setInput(e.target.value)}
             />
             <button type="submit" className="cmd">

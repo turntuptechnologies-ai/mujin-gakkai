@@ -25,7 +25,9 @@ const FILTERS: Array<{
 ];
 
 export function Conferences() {
-  const state = useApi<ConferenceSummary[]>("/api/conferences");
+  const state = useApi<{ conferences: ConferenceSummary[] }>(
+    "/api/conferences",
+  );
   const [filter, setFilter] = useState("all");
   const match = FILTERS.find((f) => f.key === filter)?.match ?? (() => true);
   return (
@@ -51,7 +53,7 @@ export function Conferences() {
         ))}
       </fieldset>
       <Load state={state}>
-        {(list) => {
+        {({ conferences: list }) => {
           const rows = list.filter((c) => match(c.stage));
           return (
             <div className="win alt scroll table-box">

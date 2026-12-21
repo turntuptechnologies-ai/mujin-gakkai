@@ -110,12 +110,12 @@ function Program({ c }: { c: ConferenceDetail }) {
 
 export function Conference() {
   const { id = "" } = useParams();
-  const state = useApi<ConferenceDetail>(
+  const state = useApi<{ conference: ConferenceDetail }>(
     `/api/conferences/${encodeURIComponent(id)}`,
   );
   return (
     <Load state={state}>
-      {(c) => (
+      {({ conference: c }) => (
         <>
           <section className="win alt box head">
             <div className="head-main">

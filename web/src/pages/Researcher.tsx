@@ -10,12 +10,12 @@ import { DecisionBadge } from "./Papers";
 
 export function Researcher() {
   const { id = "" } = useParams();
-  const state = useApi<ResearcherDetail>(
+  const state = useApi<{ researcher: ResearcherDetail }>(
     `/api/researchers/${encodeURIComponent(id)}`,
   );
   return (
     <Load state={state}>
-      {(r) => (
+      {({ researcher: r }) => (
         <>
           <div className="cols">
             <section className="win alt box profile col-main">

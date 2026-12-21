@@ -12,8 +12,11 @@ export class ApiError extends Error {
 
 async function errorMessage(res: Response): Promise<string> {
   try {
-    const body = (await res.json()) as { error?: { message?: unknown } };
-    if (typeof body.error?.message === "string") return body.error.message;
+    // 観戦 API は { error: "文" }、登録の API は { error: { message } } で返す
+    const body = (await res.json()) as { error?: unknown };
+    if (typeof body.error === "string") return body.error;
+    const message = (body.error as { message?: unknown } | undefined)?.message;
+    if (typeof message === "string") return message;
   } catch {
     // 本文が JSON でなければ、決まった文にする
   }

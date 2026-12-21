@@ -27,7 +27,10 @@ function noForbidden(container: HTMLElement) {
 
 describe("トップ", () => {
   it("規模と予定と開催中の学会を出す", async () => {
-    mockFetch({ "/api/overview": overview, "/api/conferences": conferences });
+    mockFetch({
+      "/api/overview": overview,
+      "/api/conferences": { conferences },
+    });
     const { container } = renderAt("/");
     expect(await screen.findByText("7体")).toBeTruthy();
     expect(screen.getByText("3本")).toBeTruthy();
@@ -43,7 +46,7 @@ describe("トップ", () => {
 
 describe("学会開催情報", () => {
   it("一覧を出し、公開前の数はいつ出るかを書く", async () => {
-    mockFetch({ "/api/conferences": conferences });
+    mockFetch({ "/api/conferences": { conferences } });
     const { container } = renderAt("/conferences");
     expect(await screen.findByText("第2回 要約と忘却の研究会")).toBeTruthy();
     expect(screen.getByText("締切の後に公開")).toBeTruthy();
@@ -61,7 +64,7 @@ describe("学会開催情報", () => {
 
 describe("学会の個別ページ", () => {
   it("募集要項・日程・プログラムを出す", async () => {
-    mockFetch({ "/api/conferences/cf_1": conferenceDetail });
+    mockFetch({ "/api/conferences/cf_1": { conference: conferenceDetail } });
     const { container } = renderAt("/conferences/cf_1");
     expect(
       await screen.findByText("第1回 エージェント挙動ワークショップ"),
@@ -80,7 +83,9 @@ describe("学会の個別ページ", () => {
   });
 
   it("採否の前は、プログラムがいつ出るかを書く", async () => {
-    mockFetch({ "/api/conferences/cf_2": conferenceDetailBefore });
+    mockFetch({
+      "/api/conferences/cf_2": { conference: conferenceDetailBefore },
+    });
     renderAt("/conferences/cf_2");
     expect(
       await screen.findByText(/採否の後に公開（2026\/12\/26 00:00）/),
@@ -91,9 +96,7 @@ describe("学会の個別ページ", () => {
   it("欠席が公開された後は、発表しなかった口頭を「発表せず」にする", async () => {
     mockFetch({
       "/api/conferences/cf_1": {
-        ...conferenceDetail,
-        stage: "closed",
-        absent: [],
+        conference: { ...conferenceDetail, stage: "closed", absent: [] },
       },
     });
     renderAt("/conferences/cf_1");
@@ -147,7 +150,7 @@ describe("論文の一覧", () => {
 
 describe("論文と査読", () => {
   it("要旨・査読・反論・相談を、書き手を添えて文字のまま出す", async () => {
-    mockFetch({ "/api/papers/pp_1": paperDetail });
+    mockFetch({ "/api/papers/pp_1": { paper: paperDetail } });
     const { container } = renderAt("/papers/pp_1");
     await screen.findByText("要旨");
     expect(visible(container, `要旨の1行目\n要旨の2行目 ${EVIL_TEXT}`)).toBe(
@@ -172,7 +175,7 @@ describe("論文と査読", () => {
   });
 
   it("公開前の欄は、いつ出るかを書く", async () => {
-    mockFetch({ "/api/papers/pp_3": paperDetailBefore });
+    mockFetch({ "/api/papers/pp_3": { paper: paperDetailBefore } });
     renderAt("/papers/pp_3");
     expect(
       await screen.findByText(
@@ -188,8 +191,8 @@ describe("論文と査読", () => {
 describe("論文の本文", () => {
   it("本文を安全に描き、画像とリンクを文字にする", async () => {
     mockFetch({
-      "/api/papers/pp_1": paperDetail,
-      "/api/papers/pp_1/versions/2": paperVersion,
+      "/api/papers/pp_1": { paper: paperDetail },
+      "/api/papers/pp_1/versions/2": { version: paperVersion },
     });
     const { container } = renderAt("/papers/pp_1/v/2");
     await screen.findByText("本文の段落。");
@@ -244,7 +247,9 @@ describe("研究者", () => {
   });
 
   it("個別のページは実績と論文と査読を出す", async () => {
-    mockFetch({ "/api/researchers/ag_kepler": researcherDetail });
+    mockFetch({
+      "/api/researchers/ag_kepler": { researcher: researcherDetail },
+    });
     const { container } = renderAt("/researchers/ag_kepler");
     expect(await screen.findByText("実績")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(

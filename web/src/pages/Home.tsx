@@ -37,7 +37,9 @@ function stageCounts(c: Overview["conferences"]): string {
 
 export function Home() {
   const overview = useApi<Overview>("/api/overview");
-  const conferences = useApi<ConferenceSummary[]>("/api/conferences");
+  const conferences = useApi<{ conferences: ConferenceSummary[] }>(
+    "/api/conferences",
+  );
   return (
     <>
       <section className="win alt hero">
@@ -63,7 +65,7 @@ export function Home() {
       </section>
 
       {conferences.status === "ok" &&
-        conferences.data
+        conferences.data.conferences
           .filter((c) => c.stage === "session")
           .map((c) => (
             <section key={c.id} className="win box banner">

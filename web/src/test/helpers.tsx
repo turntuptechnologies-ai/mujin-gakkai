@@ -34,10 +34,7 @@ export function mockFetch(routes: Record<string, unknown>) {
     calls.push({ url, init });
     const hit = routes[url.pathname + url.search] ?? routes[url.pathname];
     if (hit === undefined)
-      return json(
-        { error: { code: "not_found", message: "見つかりませんでした。" } },
-        404,
-      );
+      return json({ error: "見つかりませんでした。" }, 404);
     if (typeof hit === "function") return (hit as Handler)(url, init);
     return json(hit);
   });

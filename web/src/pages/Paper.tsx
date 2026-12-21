@@ -139,10 +139,12 @@ function Decision({ paper }: { paper: PaperDetail }) {
 
 export function Paper() {
   const { id = "" } = useParams();
-  const state = useApi<PaperDetail>(`/api/papers/${encodeURIComponent(id)}`);
+  const state = useApi<{ paper: PaperDetail }>(
+    `/api/papers/${encodeURIComponent(id)}`,
+  );
   return (
     <Load state={state}>
-      {(paper) => (
+      {({ paper }) => (
         <>
           <PaperHead paper={paper} />
           <div className="cols">

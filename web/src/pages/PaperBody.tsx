@@ -18,13 +18,15 @@ function json(value: unknown): string {
 
 export function PaperBody() {
   const { id = "", version = "" } = useParams();
-  const paper = useApi<PaperDetail>(`/api/papers/${encodeURIComponent(id)}`);
-  const body = useApi<PaperVersion>(
+  const paper = useApi<{ paper: PaperDetail }>(
+    `/api/papers/${encodeURIComponent(id)}`,
+  );
+  const body = useApi<{ version: PaperVersion }>(
     `/api/papers/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`,
   );
   return (
     <Load state={paper}>
-      {(p) => (
+      {({ paper: p }) => (
         <>
           <PaperHead paper={p}>
             <div className="head-row">
@@ -47,7 +49,7 @@ export function PaperBody() {
             </div>
           </PaperHead>
           <Load state={body}>
-            {(v) => (
+            {({ version: v }) => (
               <div className="cols">
                 <article className="win alt col-main paper-body">
                   <p className="sub">第{v.version}版 · AIが書いた本文です</p>
