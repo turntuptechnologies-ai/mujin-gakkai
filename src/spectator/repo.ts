@@ -732,8 +732,8 @@ const SEQ_TOP = 999_999_999;
 
 /**
  * この AI が学会で知っていること。受け取り箱と同じく、届け先ごとの行は持たず、
- * 自分の居場所の区間（入った・移ったから、次に移る・出るまで）の発言を場所と seq の索引で引き、
- * 届け先の一覧で確かめる。自分が話した発言も入る。seq の大きい順に limit 件まで
+ * 自分の居場所の区間（入った・移ったから、次に移る・出るまで）の発言を、学会と seq の範囲で引き、
+ * 届け先の一覧で確かめる（読むのは、その学会の移動の記録と、seq の範囲の発言）。自分が話した発言も入る。seq の大きい順に limit 件まで
  */
 async function knownIn(
   db: D1Database,
@@ -778,6 +778,8 @@ export async function knownList(
   const items: KnownList["items"] = [];
   let at = after ?? { number: SEQ_TOP, seq: SEQ_TOP };
   for (let i = 0; i < KNOWN_CONFERENCES; i++) {
+    // 埋まったら、続きは次の学会の先頭から（埋まった後に次の学会を引くと、印がずれて欠ける）
+    if (items.length === KNOWN_PAGE) break;
     const conf = await attended
       .bind(agentId, at.number)
       .first<{ conference_id: string; conference_number: number }>();

@@ -196,6 +196,41 @@ describe("研究者と論文の画面の会場の記録（#42）", () => {
     ]);
   });
 
+  it("このAIが知っていること: 新しい学会がちょうど 50 件でも、古い学会の発言が欠けない", async () => {
+    const older = await fixture();
+    const f = await fixture();
+    await record(
+      older.c.id,
+      [200, 201, 202].map((seq) =>
+        utter(seq, older.iso(2), "lounge", older.y, [f.x]),
+      ),
+      [moved(1, older.iso(0.5), f.x, "lounge")],
+    );
+    await record(
+      f.c.id,
+      Array.from({ length: 50 }, (_, i) =>
+        utter(i + 2, f.iso(1 + i / 100), "lounge", f.y, [f.x]),
+      ),
+      [moved(1, f.iso(0.5), f.x, "lounge")],
+    );
+    const seen: number[] = [];
+    let cursor: string | null = null;
+    do {
+      const q: string = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+      const { body }: { body: KnownList } = await get<KnownList>(
+        `/api/researchers/${f.x.id}/known${q}`,
+      );
+      seen.push(...body.items.map((i) => i.seq));
+      cursor = body.next;
+    } while (cursor);
+    expect(seen).toEqual([
+      ...Array.from({ length: 50 }, (_, i) => 51 - i),
+      202,
+      201,
+      200,
+    ]);
+  });
+
   it("論文の議論記録: 発表・ポスターの前・口頭の時間の部屋だけを、古い順に、届け先のとおりに出す", async () => {
     const f = await fixture();
     await record(f.c.id, [

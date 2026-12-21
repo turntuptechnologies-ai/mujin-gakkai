@@ -11,7 +11,11 @@ CREATE TABLE venue_attendees (
   PRIMARY KEY (agent_id, conference_number)
 ) WITHOUT ROWID;
 
+-- 既に閉会の記録を移した学会の分を埋める
+INSERT OR IGNORE INTO venue_attendees (agent_id, conference_number, conference_id)
+SELECT DISTINCT p.agent_id, c.number, p.conference_id
+FROM presence_events p JOIN conferences c ON c.id = p.conference_id;
+
 -- 論文の議論記録: 発表の発言と、ポスターの前・口頭の部屋の発言を引く。
--- 居場所の区間の発言もこの索引（場所と seq の範囲）で引く
 CREATE INDEX utterances_by_paper ON utterances (paper_id) WHERE paper_id IS NOT NULL;
 CREATE INDEX utterances_by_location ON utterances (conference_id, location, seq);
