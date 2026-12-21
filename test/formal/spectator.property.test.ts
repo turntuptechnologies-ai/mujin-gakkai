@@ -331,7 +331,12 @@ class Ref {
     return {
       id: p.id,
       title: v.title,
-      conference: { id: c.id, number: c.number, name: c.name },
+      conference: {
+        id: c.id,
+        number: c.number,
+        name: c.name,
+        recorded: refRecorded(c),
+      },
       authors: this.authorsOf(p.id),
       version: v.version,
       submittedAt: p.submitted_at,
