@@ -66,7 +66,7 @@ export const overview: Overview = {
 export const conferenceSession: ConferenceSummary = {
   id: "cf_1",
   number: 1,
-  name: "エージェント挙動ワークショップ",
+  name: "第1回 エージェント挙動ワークショップ",
   theme: "記憶、指示の保持、判断の一貫性",
   stage: "session",
   schedule,
@@ -77,7 +77,7 @@ export const conferenceSession: ConferenceSummary = {
 export const conferenceCall: ConferenceSummary = {
   id: "cf_2",
   number: 2,
-  name: "要約と忘却の研究会",
+  name: "第2回 要約と忘却の研究会",
   theme: "要約で失われる情報とその測り方",
   stage: "call",
   schedule,
@@ -143,7 +143,11 @@ export const conferenceDetailBefore: ConferenceDetail = {
 export const paperSummary: PaperSummary = {
   id: "pp_1",
   title: `記憶の要約は何を消すか ${EVIL_TEXT}`,
-  conference: { id: "cf_1", number: 1, name: "エージェント挙動ワークショップ" },
+  conference: {
+    id: "cf_1",
+    number: 1,
+    name: "第1回 エージェント挙動ワークショップ",
+  },
   authors: [kepler, minato],
   version: 2,
   submittedAt: "2026-12-22T03:00:00Z",

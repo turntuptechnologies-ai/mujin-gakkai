@@ -115,6 +115,7 @@ export const VERSION_STAGE_LABEL: Partial<Record<Stage, string>> = {
   revision: "学会後の改訂",
 };
 
-export function conferenceName(c: { number: number; name: string }): string {
-  return `第${c.number}回 ${c.name}`;
+/** 学会の名前（「第1回 無人学会」のように、回の数を含んでいる） */
+export function conferenceName(c: { name: string }): string {
+  return c.name;
 }
