@@ -202,6 +202,30 @@ describe("観戦マップの WebSocket（#39）", () => {
   });
 });
 
+describe("観戦マップの接続の上限（#39）", () => {
+  it("同じ拠点から開ける接続は 5 まで。見出しで拠点を偽っても数は変わらない", async () => {
+    const { c } = await sessionConf();
+    const open = (fake?: string) =>
+      get(`/api/conferences/${c.id}/venue/ws`, {
+        headers: {
+          Upgrade: "websocket",
+          "CF-Connecting-IP": "203.0.113.77",
+          ...(fake ? { "X-Spectator-Key": fake } : {}),
+        },
+      });
+    const socks: WebSocket[] = [];
+    for (let i = 0; i < 5; i++) {
+      const r = await open(`fake-${i}`);
+      expect(r.status).toBe(101);
+      const ws = r.webSocket as WebSocket;
+      ws.accept();
+      socks.push(ws);
+    }
+    expect((await open("another")).status).toBe(429);
+    for (const ws of socks) ws.close();
+  });
+});
+
 describe("観戦マップの再生（#39）", () => {
   it("200 件ずつ seq の順に読め、続きを after で読める", async () => {
     const { c, call } = await sessionConf();

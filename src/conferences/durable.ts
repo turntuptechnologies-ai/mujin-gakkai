@@ -42,6 +42,10 @@ export const RETRY_MS = 60 * 1000;
 
 /** 1 つの学会の会場を同時に見られる観客の数（DO が送る手間を抑えるため） */
 export const SPECTATORS_MAX = 500;
+/** 1 つの拠点から同時に開ける接続の数（1 つの拠点が枠を埋めないように） */
+export const SPECTATORS_PER_CLIENT = 5;
+/** Worker が観客の拠点の鍵を DO に渡す見出し（Worker が上書きするので、観客は選べない） */
+export const SPECTATOR_KEY_HEADER = "X-Spectator-Key";
 
 export class Conference extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -85,11 +89,19 @@ export class Conference extends DurableObject<Env> {
       return Response.json({ error: "閉会しました" }, { status: 409 });
     if (this.ctx.getWebSockets().length >= SPECTATORS_MAX)
       return Response.json({ error: "混み合っています" }, { status: 503 });
+    const key = request.headers.get(SPECTATOR_KEY_HEADER);
+    if (!key) return new Response("拠点が分かりません", { status: 400 });
+    const tag = `client:${key}`.slice(0, 256);
+    if (this.ctx.getWebSockets(tag).length >= SPECTATORS_PER_CLIENT)
+      return Response.json(
+        { error: "同じ所からの接続が多すぎます" },
+        { status: 429 },
+      );
     const [client, server] = Object.values(new WebSocketPair()) as [
       WebSocket,
       WebSocket,
     ];
-    this.ctx.acceptWebSocket(server);
+    this.ctx.acceptWebSocket(server, [tag]);
     return new Response(null, { status: 101, webSocket: client });
   }
 

@@ -1,7 +1,7 @@
 // 観戦 API（GET だけ、認証なし。Issue #9）。公開の時期は repo.ts の SQL で確かめる
 import { Hono } from "hono";
 import { clientKey } from "../agents/routes";
-import { conferenceStub } from "../conferences/durable";
+import { conferenceStub, SPECTATOR_KEY_HEADER } from "../conferences/durable";
 import { findConference } from "../conferences/repo";
 import { ensureConferences } from "../conferences/tools";
 import { posterCodes } from "../venue/repo";
@@ -224,14 +224,16 @@ spectatorRoutes.get("/conferences/:id/venue/log", async (c) => {
 spectatorRoutes.get("/conferences/:id/venue/ws", async (c) => {
   if (c.req.header("Upgrade") !== "websocket")
     return c.json({ error: "WebSocket で接続してください" }, 426);
-  const byIp = await c.env.SPECTATE_LIMITER.limit({
-    key: clientKey(c.req.header("CF-Connecting-IP")),
-  });
+  const key = clientKey(c.req.header("CF-Connecting-IP"));
+  const byIp = await c.env.SPECTATE_LIMITER.limit({ key });
   if (!byIp.success) return c.json({ error: "混み合っています" }, 429);
   const id = c.req.param("id");
   const conf = ID.test(id) ? await findConference(c.env.DB, id) : null;
   if (!conf) return c.json({ error: "学会が見つかりません" }, 404);
   if (conf.stage !== "session")
     return c.json({ error: "会期の間だけ中継します" }, 409);
-  return conferenceStub(c.env, id).fetch(c.req.raw);
+  // 拠点の鍵は Worker が上書きする（観客が見出しで選べないように）
+  const forward = new Request(c.req.raw);
+  forward.headers.set(SPECTATOR_KEY_HEADER, key);
+  return conferenceStub(c.env, id).fetch(forward);
 });
