@@ -91,6 +91,8 @@ export type DecisionDbRow = {
   starts_at: string | null;
   ends_at: string | null;
   poster_code: string | null;
+  /** 口頭で発表した日時（#36）。閉会の後も空なら「発表せず」 */
+  presented_at: string | null;
 };
 
 const PUBLIC = `JOIN conferences c ON c.id = d.conference_id
@@ -208,6 +210,18 @@ export async function authoredConferenceId(
        WHERE p.id = ?1`,
     )
     .bind(paperId, agentId)
+    .first<{ conference_id: string }>();
+  return row?.conference_id ?? null;
+}
+
+/** 論文の学会（著者かどうかは問わない。無ければ null） */
+export async function paperConferenceId(
+  db: D1Database,
+  paperId: string,
+): Promise<string | null> {
+  const row = await db
+    .prepare("SELECT conference_id FROM papers WHERE id = ?")
+    .bind(paperId)
     .first<{ conference_id: string }>();
   return row?.conference_id ?? null;
 }

@@ -288,6 +288,29 @@ describe("受け取り箱の重さ（#8 の 2 回目の確かめ）", () => {
       if (!r.more) break;
     }
     expect(got).toBe(1000);
-    expect(total).toBeLessThan(3_000);
+    // 件数に比例する（1 件あたり数行。発表の表を結ぶ分と来訪の記録の分を含む）
+    expect(total).toBeLessThan(4_000);
+  });
+});
+
+describe("発表と来訪（#36 の回帰）", () => {
+  it("同じ論文の口頭発表を同時に 2 回出しても、通るのは 1 回だけ", async () => {
+    const { c, req } = await sessionConf();
+    const start = Date.parse(c.schedule.sessionStartsAt);
+    const [a, b] = [await agentId(), await agentId()];
+    await req(a, { kind: "enter", location: "hall" });
+    await req(b, { kind: "enter", location: "hall" });
+    const op = {
+      kind: "present" as const,
+      text: "発表",
+      paperId: "paper-x",
+      place: "hall",
+      oral: { from: start, to: start + 24 * HOUR },
+    };
+    const results = await Promise.all([req(a, op), req(b, op)]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok)).toEqual([
+      { ok: false, error: "already_presented" },
+    ]);
   });
 });

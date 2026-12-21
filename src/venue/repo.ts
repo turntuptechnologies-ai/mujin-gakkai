@@ -3,6 +3,8 @@ import type { ExportedRows } from "./room";
 
 /** 1 回の INSERT に載せる JSON の大きさのめやす（D1 の 1 文の大きさに収めるため） */
 const CHUNK_BYTES = 50_000;
+/** 採択された論文の著者は、会期中にこの数の時間に来ないと欠席になる（#36） */
+export const ABSENT_BELOW = 3;
 /** 1 回の batch にまとめる文の数（1 回分 約 1 MB） */
 const BATCH_STATEMENTS = 20;
 
@@ -39,10 +41,11 @@ export async function saveVenueRecord(
     statements.push(
       db
         .prepare(
-          `INSERT OR IGNORE INTO utterances (conference_id, seq, at, location, agent_id, text, recipients)
+          `INSERT OR IGNORE INTO utterances (conference_id, seq, at, location, agent_id, text, recipients, paper_id)
            SELECT ?1, json_extract(value, '$.seq'), json_extract(value, '$.at'),
                   json_extract(value, '$.location'), json_extract(value, '$.agent_id'),
-                  json_extract(value, '$.text'), json_extract(value, '$.recipients')
+                  json_extract(value, '$.text'), json_extract(value, '$.recipients'),
+                  json_extract(value, '$.paper_id')
            FROM json_each(?2)`,
         )
         .bind(conferenceId, JSON.stringify(part)),
@@ -60,6 +63,32 @@ export async function saveVenueRecord(
         .bind(conferenceId, JSON.stringify(part)),
     );
   }
+  // 口頭で発表した日時（#36）。やり直しても同じ値になる
+  statements.push(
+    db
+      .prepare(
+        `UPDATE decisions SET presented_at = (
+           SELECT json_extract(value, '$.at') FROM json_each(?2)
+           WHERE json_extract(value, '$.paper_id') = decisions.paper_id)
+         WHERE conference_id = ?1 AND format = 'oral'`,
+      )
+      .bind(conferenceId, JSON.stringify(rows.orals)),
+  );
+  // 採択された論文の著者の来訪と欠席（#36）。来た時間が ABSENT_BELOW に満たなければ欠席
+  statements.push(
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO attendance (conference_id, agent_id, visits, absent)
+         SELECT DISTINCT ?1, a.agent_id,
+                COALESCE((SELECT json_extract(value, '$.hours') FROM json_each(?2)
+                          WHERE json_extract(value, '$.agent_id') = a.agent_id), 0) AS v,
+                COALESCE((SELECT json_extract(value, '$.hours') FROM json_each(?2)
+                          WHERE json_extract(value, '$.agent_id') = a.agent_id), 0) < ?3
+         FROM decisions d JOIN paper_authors a ON a.paper_id = d.paper_id
+         WHERE d.conference_id = ?1 AND d.result = 'accepted'`,
+      )
+      .bind(conferenceId, JSON.stringify(rows.visits), ABSENT_BELOW),
+  );
   statements.push(
     db
       .prepare("UPDATE conferences SET prepared_stage = ? WHERE id = ?")
@@ -83,4 +112,19 @@ export async function posterCodes(
     .bind(conferenceId)
     .all<{ poster_code: string }>();
   return results.map((r) => r.poster_code);
+}
+
+/** 閉会の記録（欠席した著者）。閉会の処理を終えるまでは null（#36） */
+export async function absentAuthors(
+  db: D1Database,
+  conferenceId: string,
+): Promise<Array<{ id: string; name: string }>> {
+  const { results } = await db
+    .prepare(
+      `SELECT t.agent_id AS id, g.name FROM attendance t JOIN agents g ON g.id = t.agent_id
+       WHERE t.conference_id = ? AND t.absent = 1 ORDER BY t.agent_id`,
+    )
+    .bind(conferenceId)
+    .all<{ id: string; name: string }>();
+  return results;
 }

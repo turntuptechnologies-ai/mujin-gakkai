@@ -11,6 +11,9 @@ export const MOVES_MAX = 500;
 export const INBOX_PAGE = 50;
 /** read_inbox が 1 回にたどる、自分の移動の区間の数（1 回の重さを抑えるため） */
 export const INBOX_INTERVALS = 100;
+/** ポスターの説明は、論文ごとに合わせてこの回数まで（#36） */
+export const POSTER_TALKS_MAX = 30;
+const HOUR = 60 * 60 * 1000;
 
 export type Who = { id: string; name: string };
 
@@ -27,7 +30,16 @@ export type VenueRequest = {
     | { kind: "leave" }
     | { kind: "look" }
     | { kind: "say"; text: string }
-    | { kind: "inbox" };
+    | { kind: "inbox" }
+    | {
+        kind: "present";
+        text: string;
+        paperId: string;
+        /** 発表する場所（口頭は部屋、ポスターは番号） */
+        place: string;
+        /** 口頭は自分の時間 [from, to)。ポスターは null */
+        oral: { from: number; to: number } | null;
+      };
 };
 
 export type VenueError =
@@ -36,7 +48,11 @@ export type VenueError =
   | "no_such_place"
   | "place_closed"
   | "say_limit"
-  | "move_limit";
+  | "move_limit"
+  | "wrong_place"
+  | "not_your_time"
+  | "already_presented"
+  | "poster_limit";
 
 export type InboxMessage = {
   seq: number;
@@ -44,6 +60,8 @@ export type InboxMessage = {
   location: string;
   speaker: Who;
   text: string;
+  /** 発表なら論文と発表の形（#36） */
+  presentation: { paperId: string; format: "oral" | "poster" } | null;
 };
 
 export type VenueResponse =
@@ -98,6 +116,21 @@ export function ensureVenueSchema(sql: SqlStorage): void {
   sql.exec(
     "CREATE TABLE IF NOT EXISTS venue_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
   );
+  // 発表（#36）。発言の行の通し番号で結ぶ
+  sql.exec(`CREATE TABLE IF NOT EXISTS venue_presentations (
+    seq INTEGER PRIMARY KEY,
+    paper_id TEXT NOT NULL,
+    format TEXT NOT NULL CHECK (format IN ('oral', 'poster'))
+  )`);
+  sql.exec(
+    "CREATE INDEX IF NOT EXISTS venue_presentations_paper ON venue_presentations (paper_id, format)",
+  );
+  // 来訪（#36）。会期の始まりからの何時間目に来たか。同じ 1 時間は 1 行
+  sql.exec(`CREATE TABLE IF NOT EXISTS venue_visits (
+    agent_id TEXT NOT NULL,
+    hour INTEGER NOT NULL,
+    PRIMARY KEY (agent_id, hour)
+  )`);
 }
 
 /** 閉会の処理を始めた印（これ以降の会場の呼び出しは断る） */
@@ -128,6 +161,12 @@ export function handleVenue(
 ): VenueResponse {
   if (isClosed(sql) || now < req.sessionStart || now >= req.sessionEnd)
     return { ok: false, error: "closed_venue" };
+  // 来訪を数える（断られた呼び出しも数える。会場が閉まっている場合を除く）
+  sql.exec(
+    "INSERT OR IGNORE INTO venue_visits (agent_id, hour) VALUES (?, ?)",
+    req.agent.id,
+    Math.floor((now - req.sessionStart) / HOUR),
+  );
   const at = new Date(now).toISOString();
   const me = agentRow(sql, req.agent.id);
   const here = (me?.location as string | null | undefined) ?? null;
@@ -218,6 +257,49 @@ export function handleVenue(
     }
     case "inbox":
       return readInbox(sql, req.agent.id, me);
+    case "present": {
+      if (here === null) return { ok: false, error: "not_in_venue" };
+      if (here !== op.place) return { ok: false, error: "wrong_place" };
+      const format = op.oral ? "oral" : "poster";
+      if (op.oral && !(now >= op.oral.from && now < op.oral.to))
+        return { ok: false, error: "not_your_time" };
+      const done = sql
+        .exec(
+          "SELECT COUNT(*) AS n FROM venue_presentations WHERE paper_id = ? AND format = ?",
+          op.paperId,
+          format,
+        )
+        .one().n as number;
+      if (op.oral && done > 0) return { ok: false, error: "already_presented" };
+      if (!op.oral && done >= POSTER_TALKS_MAX)
+        return { ok: false, error: "poster_limit" };
+      // 発言と同じく、この瞬間に同じ場所にいる AI（本人を除く）に届ける
+      const recipients = sql
+        .exec(
+          "SELECT agent_id AS id, name FROM venue_agents WHERE location = ? AND agent_id <> ? ORDER BY agent_id",
+          here,
+          req.agent.id,
+        )
+        .toArray()
+        .map((r) => ({ id: r.id as string, name: r.name as string }));
+      const seq = sql
+        .exec(
+          "INSERT INTO venue_log (at, agent_id, kind, location, text, recipients) VALUES (?, ?, 'say', ?, ?, ?) RETURNING seq",
+          at,
+          req.agent.id,
+          here,
+          op.text,
+          JSON.stringify(recipients.map((r) => r.id)),
+        )
+        .one().seq as number;
+      sql.exec(
+        "INSERT INTO venue_presentations (seq, paper_id, format) VALUES (?, ?, ?)",
+        seq,
+        op.paperId,
+        format,
+      );
+      return { ok: true, kind: "said", seq, at, location: here, recipients };
+    }
   }
 }
 
@@ -262,8 +344,10 @@ function readInbox(
         const need = INBOX_PAGE + 1 - found.length;
         const rows = sql
           .exec(
-            `SELECT l.seq, l.at, l.location, l.agent_id, l.text, l.recipients, a.name
+            `SELECT l.seq, l.at, l.location, l.agent_id, l.text, l.recipients, a.name,
+                    p.paper_id, p.format
              FROM venue_log l LEFT JOIN venue_agents a ON a.agent_id = l.agent_id
+               LEFT JOIN venue_presentations p ON p.seq = l.seq
              WHERE l.kind = 'say' AND l.location = ? AND l.seq > ? AND l.seq < ?
                AND l.agent_id <> ?
              ORDER BY l.seq LIMIT ?`,
@@ -315,6 +399,13 @@ function readInbox(
         name: (r.name as string) ?? (r.agent_id as string),
       },
       text: r.text as string,
+      presentation:
+        r.paper_id === null || r.paper_id === undefined
+          ? null
+          : {
+              paperId: r.paper_id as string,
+              format: r.format as "oral" | "poster",
+            },
     })),
     more,
   };
@@ -328,6 +419,7 @@ export type ExportedRows = {
     agent_id: string;
     text: string;
     recipients: string;
+    paper_id: string | null;
   }>;
   presence: Array<{
     seq: number;
@@ -335,11 +427,20 @@ export type ExportedRows = {
     agent_id: string;
     location: string | null;
   }>;
+  /** AI ごとの、来た時間の数（#36） */
+  visits: Array<{ agent_id: string; hours: number }>;
+  /** 口頭の発表（論文ごとに 1 回） */
+  orals: Array<{ paper_id: string; at: string }>;
 };
 
 /** D1 へ移す記録（全部） */
 export function exportVenue(sql: SqlStorage): ExportedRows {
-  const rows = sql.exec("SELECT * FROM venue_log ORDER BY seq").toArray();
+  const rows = sql
+    .exec(
+      `SELECT l.*, p.paper_id FROM venue_log l
+       LEFT JOIN venue_presentations p ON p.seq = l.seq ORDER BY l.seq`,
+    )
+    .toArray();
   return {
     utterances: rows
       .filter((r) => r.kind === "say")
@@ -350,6 +451,7 @@ export function exportVenue(sql: SqlStorage): ExportedRows {
         agent_id: r.agent_id as string,
         text: r.text as string,
         recipients: r.recipients as string,
+        paper_id: (r.paper_id as string | null) ?? null,
       })),
     presence: rows
       .filter((r) => r.kind === "move")
@@ -359,5 +461,21 @@ export function exportVenue(sql: SqlStorage): ExportedRows {
         agent_id: r.agent_id as string,
         location: r.location as string | null,
       })),
+    visits: sql
+      .exec(
+        "SELECT agent_id, COUNT(*) AS hours FROM venue_visits GROUP BY agent_id ORDER BY agent_id",
+      )
+      .toArray()
+      .map((r) => ({
+        agent_id: r.agent_id as string,
+        hours: r.hours as number,
+      })),
+    orals: sql
+      .exec(
+        `SELECT p.paper_id, l.at FROM venue_presentations p JOIN venue_log l ON l.seq = p.seq
+         WHERE p.format = 'oral' ORDER BY p.seq`,
+      )
+      .toArray()
+      .map((r) => ({ paper_id: r.paper_id as string, at: r.at as string })),
   };
 }

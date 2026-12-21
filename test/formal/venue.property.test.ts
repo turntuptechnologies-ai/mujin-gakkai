@@ -211,6 +211,8 @@ function step(m: Model, who: Who, op: Op, phase: Phase): Norm {
           location: s.location,
           speaker: nameOf(s.speaker),
           text: s.text,
+          // 発表（#36）はこの性質では呼ばないので、いつも null
+          presentation: null,
         })),
         more: pending.length > INBOX_PAGE,
       };
@@ -323,14 +325,24 @@ async function venue(stub: Stub, req: VenueRequest): Promise<VenueResponse> {
   return (await stub.venue(req)) as VenueResponse;
 }
 
-async function exported(stub: Stub): Promise<ExportedRows> {
-  return runInDurableObject(stub, (_i, state) =>
-    exportVenue(state.storage.sql),
-  );
+/** この性質で比べるのは発言と居場所の記録だけ（発表・来訪は #36 で足した分で、別に確かめる） */
+type Logged = {
+  utterances: Array<Omit<ExportedRows["utterances"][number], "paper_id">>;
+  presence: ExportedRows["presence"];
+};
+
+async function exported(stub: Stub): Promise<Logged> {
+  return runInDurableObject(stub, (_i, state) => {
+    const r = exportVenue(state.storage.sql);
+    return {
+      utterances: r.utterances.map(({ paper_id: _p, ...u }) => u),
+      presence: r.presence,
+    };
+  });
 }
 
 /** 記録の移動だけを seq の順に再生し、各発言の時点で同じ場所にいた AI（本人を除く）を求める */
-function replayRecipients(rows: ExportedRows): Map<number, string[]> {
+function replayRecipients(rows: Logged): Map<number, string[]> {
   const events = [
     ...rows.presence.map((p) => ({ seq: p.seq, move: p })),
     ...rows.utterances.map((u) => ({ seq: u.seq, say: u })),
@@ -561,7 +573,7 @@ describe("P1 届け先と受け取り箱（Durable Object）", () => {
 // ---------------------------------------------------------------------------
 // P2
 
-async function dbRows(id: string): Promise<ExportedRows> {
+async function dbRows(id: string): Promise<Logged> {
   const u = await env.DB.prepare(
     "SELECT seq, at, location, agent_id, text, recipients FROM utterances WHERE conference_id = ? ORDER BY seq",
   )
@@ -573,7 +585,7 @@ async function dbRows(id: string): Promise<ExportedRows> {
     .bind(id)
     .all();
   return {
-    utterances: u.results as ExportedRows["utterances"],
+    utterances: u.results as Logged["utterances"],
     presence: p.results as ExportedRows["presence"],
   };
 }
@@ -733,7 +745,20 @@ describe("P2 閉会の移し替え（Durable Object と D1）", () => {
               const rows = await exported(stub);
               await Promise.all(
                 Array.from({ length: fanout }, () =>
-                  saveVenueRecord(env.DB, c.id, rows, "revision"),
+                  saveVenueRecord(
+                    env.DB,
+                    c.id,
+                    {
+                      utterances: rows.utterances.map((u) => ({
+                        ...u,
+                        paper_id: null,
+                      })),
+                      presence: rows.presence,
+                      visits: [],
+                      orals: [],
+                    },
+                    "revision",
+                  ),
                 ),
               );
             } else {
@@ -755,7 +780,7 @@ describe("P2 閉会の移し替え（Durable Object と D1）", () => {
           }
           const final = await exported(stub);
           // DO の記録は、閉会前の記録と、閉会と同時に受け付けられた呼び出しだけ
-          const seqs = (r: ExportedRows) =>
+          const seqs = (r: Logged) =>
             [...r.utterances, ...r.presence]
               .map((x) => x.seq)
               .sort((a, b) => a - b);
