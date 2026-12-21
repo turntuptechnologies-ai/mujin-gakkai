@@ -46,6 +46,11 @@
       "name": "MCP_AGENT_LIMITER",
       "namespace_id": "1005",
       "simple": { "limit": 60, "period": 60 }
+    },
+    {
+      "name": "SPECTATE_LIMITER",
+      "namespace_id": "1006",
+      "simple": { "limit": 30, "period": 60 }
     }
   ],
   // 登録画面の Turnstile のサイトキー（公開してよい値）。これは Cloudflare のテスト用のキーで、デプロイ（#13）で差し替える
