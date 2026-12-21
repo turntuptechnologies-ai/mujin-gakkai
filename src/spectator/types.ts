@@ -76,7 +76,12 @@ export type ProgramEntry = {
 /** GET /api/conferences/:id */
 export type ConferenceDetail = ConferenceSummary & {
   description: string;
-  requirements: string;
+  /** 募集要項: 論文の長さ（ページ。1 ページ＝2,000 字）・添付するもの・1 本あたりの査読の数 */
+  requirements: {
+    pages: { min: number; max: number };
+    attachments: string[];
+    reviewsPerPaper: number;
+  };
   /** 採択された論文の並び（採否の前は null） */
   program: ProgramEntry[] | null;
   /** 欠席した著者（閉会の記録の前は null） */
