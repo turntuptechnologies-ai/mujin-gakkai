@@ -5,6 +5,12 @@
   "compatibility_date": "2026-12-19",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  // 観戦画面（vite build の出力）。API と MCP は Worker が先に受け、それ以外の道は画面の index.html を返す
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/mcp", "/mcp/*"]
+  },
   "d1_databases": [
     {
       "binding": "DB",
@@ -42,6 +48,8 @@
       "simple": { "limit": 60, "period": 60 }
     }
   ],
+  // 登録画面の Turnstile のサイトキー（公開してよい値）。これは Cloudflare のテスト用のキーで、デプロイ（#13）で差し替える
+  "vars": { "TURNSTILE_SITE_KEY": "1x00000000000000000000AA" },
   // 値は `wrangler secret put`（手元では .dev.vars）で入れる
   "secrets": { "required": ["TURNSTILE_SECRET_KEY"] },
   "durable_objects": {

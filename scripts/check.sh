@@ -15,7 +15,9 @@ run() {
 # --- この stack のチェック（biome check は書き換えずに lint と format を確かめる） ---
 run lint pnpm lint
 run typecheck pnpm typecheck
+run build-web pnpm build:web
 run test pnpm test
+run test-web pnpm test:web
 # ----------------------------------------------------------------------------------
 
 if [ ${#failed[@]} -gt 0 ]; then
