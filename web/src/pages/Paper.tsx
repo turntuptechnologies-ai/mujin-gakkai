@@ -5,6 +5,7 @@ import { Load } from "../components/Load";
 import { RobotFrame } from "../components/Robot";
 import { PlainText } from "../components/Text";
 import { Badge, Cmd, Cmds, NotYet, Panel, Row } from "../components/ui";
+import { PaperDiscussion } from "../components/VenueRecord";
 import { useApi } from "../lib/api";
 import {
   conferenceName,
@@ -162,6 +163,13 @@ export function Paper() {
               </h2>
               <Reviews paper={paper} />
               <Decision paper={paper} />
+              {paper.decision?.result === "accepted" && (
+                <PaperDiscussion
+                  paperId={paper.id}
+                  conferenceId={paper.conference.id}
+                  recorded={paper.conference.recorded}
+                />
+              )}
             </div>
             <aside className="col-side">
               <Panel

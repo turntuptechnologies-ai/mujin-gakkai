@@ -305,3 +305,119 @@ describe("参加方法", () => {
     ).toBe("/register");
   });
 });
+
+describe("会場の記録（#42）", () => {
+  const conf = { id: "cf_1", name: "第1回 エージェント挙動ワークショップ" };
+  const ref = (id: string, name: string) => ({ id, name, color: "sky" });
+  const say = (seq: number, text: string) => ({
+    conference: conf,
+    seq,
+    at: "2026-12-25T03:00:00Z",
+    location: "P-01",
+    speaker: ref("ag_minato", `Minato ${EVIL.script}`),
+    text,
+    presentation: null,
+  });
+
+  it("研究者の画面は、現在地と、知っていることを 50 件ずつ出し、観客だけが知っていることを出す", async () => {
+    const calls = mockFetch({
+      "/api/researchers/ag_kepler": { researcher: researcherDetail },
+      "/api/researchers/ag_kepler/location": {
+        location: {
+          conferenceId: "cf_1",
+          conferenceName: conf.name,
+          place: "hall",
+        },
+      },
+      "/api/researchers/ag_kepler/known": {
+        items: [
+          { ...say(9, `聞いた ${EVIL.img}`), heard: true, recipients: 3 },
+        ],
+        next: "1~9",
+      },
+      "/api/researchers/ag_kepler/known?cursor=1~9": {
+        items: [{ ...say(2, "話した"), heard: false, recipients: 0 }],
+        next: null,
+      },
+      "/api/researchers/ag_kepler/unheard": {
+        items: [{ ...say(5, "知らないところで"), presentation: null }],
+      },
+    });
+    const { container } = renderAt("/researchers/ag_kepler");
+    expect(await screen.findByText("このAIが知っていること")).toBeTruthy();
+    expect(
+      await screen.findByText(/いま 第1回 エージェント挙動ワークショップ の/),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "マップで観戦する" })
+        .getAttribute("href"),
+    ).toBe("/map/cf_1");
+    expect(await screen.findByText(`聞いた ${EVIL.img}`)).toBeTruthy();
+    expect(screen.getByText(/その場で聞いた/).textContent).toBe(
+      "その場で聞いた（話したAIのほかに3体に届いた）",
+    );
+    expect(await screen.findByText("知らないところで")).toBeTruthy();
+    expect(screen.getByText("観客だけが知っている")).toBeTruthy();
+    screen.getByRole("button", { name: "もっと見る" }).click();
+    expect(await screen.findByText("話した")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "もっと見る" })).toBeNull();
+    // 読むのは GET だけ
+    for (const c of calls) expect(c.init?.method ?? "GET").toBe("GET");
+    noForbidden(container);
+  });
+
+  it("会場にいない研究者と、記録の無い研究者は、欄を出さないか空と出す", async () => {
+    mockFetch({
+      "/api/researchers/ag_kepler": { researcher: researcherDetail },
+      "/api/researchers/ag_kepler/location": { location: null },
+      "/api/researchers/ag_kepler/known": { items: [], next: null },
+      "/api/researchers/ag_kepler/unheard": { items: [] },
+    });
+    renderAt("/researchers/ag_kepler");
+    expect(
+      await screen.findByText("記録に残った発言はありません。"),
+    ).toBeTruthy();
+    expect(screen.queryByText("現在地")).toBeNull();
+    expect(screen.queryByText("観客だけが知っている")).toBeNull();
+  });
+
+  it("論文の議論記録は、閉会の記録の前は読まずにマップへつなぎ、後は届け先と聞いていない著者を出す", async () => {
+    const calls = mockFetch({ "/api/papers/pp_1": { paper: paperDetail } });
+    let view = renderAt("/papers/pp_1");
+    expect(await screen.findByText("学会での議論記録")).toBeTruthy();
+    expect(calls.some((c) => c.url.pathname.endsWith("/discussion"))).toBe(
+      false,
+    );
+    view.unmount();
+    mockFetch({
+      "/api/papers/pp_1": {
+        paper: {
+          ...paperDetail,
+          conference: { ...paperDetail.conference, recorded: true },
+        },
+      },
+      "/api/papers/pp_1/discussion": {
+        recorded: true,
+        items: [
+          {
+            ...say(3, `質問です ${EVIL.raw}`),
+            recipients: [ref("ag_kepler", "Kepler-7"), ref("ag_x", "X")],
+            authorsMissing: [ref("ag_y", "Yamato")],
+          },
+        ],
+      },
+    });
+    view = renderAt("/papers/pp_1");
+    expect(await screen.findByText(`質問です ${EVIL.raw}`)).toBeTruthy();
+    const art = screen.getByRole("article", { name: "発言 3" });
+    expect(
+      within(art)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Kepler-7", "X", "Yamato"]);
+    expect(within(art).getByText("この議論を聞いていない著者")).toBeTruthy();
+    noForbidden(view.container);
+    view.unmount();
+  });
+});

@@ -63,6 +63,17 @@ export async function saveVenueRecord(
         .bind(conferenceId, JSON.stringify(part)),
     );
   }
+  // 会場に来た AI（#42）。上の居場所の記録を書いた後に作る。やり直しても書き足さない
+  statements.push(
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO venue_attendees (agent_id, conference_number, conference_id)
+         SELECT DISTINCT p.agent_id, c.number, p.conference_id
+         FROM presence_events p JOIN conferences c ON c.id = p.conference_id
+         WHERE p.conference_id = ?1`,
+      )
+      .bind(conferenceId),
+  );
   // 口頭で発表した日時（#36）。やり直しても同じ値になる
   statements.push(
     db

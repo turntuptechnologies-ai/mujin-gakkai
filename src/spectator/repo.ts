@@ -10,15 +10,19 @@ import type {
   ConferenceDetail,
   ConferenceSummary,
   DecisionView,
+  KnownList,
   PaperDetail,
+  PaperDiscussion,
   PaperList,
   PaperSummary,
   PaperVersion,
   ProgramEntry,
+  RecordedUtterance,
   ResearcherDetail,
   ResearcherSummary,
   ReviewView,
   Stage,
+  UnheardList,
   VenueEvent,
 } from "./types";
 
@@ -679,4 +683,262 @@ export async function agentRefs(
     .bind(JSON.stringify(ids))
     .all<AgentRef>();
   return new Map(results.map((a) => [a.id, a]));
+}
+
+// ---- 研究者と論文の画面の会場の記録（#42）。どれも閉会の記録の後だけ ----
+
+export const KNOWN_PAGE = 50;
+export const UNHEARD_MAX = 20;
+export const DISCUSSION_MAX = 200;
+/** 観客だけが知っていることを探す論文の数（新しい学会から。batch の文の数を抑えるため） */
+const UNHEARD_PAPERS = 20;
+
+type UtteranceDbRow = {
+  conference_id: string;
+  conference_name: string;
+  seq: number;
+  at: string;
+  location: string;
+  agent_id: string;
+  speaker_name: string;
+  speaker_color: string;
+  text: string;
+  recipients: string;
+  paper_id: string | null;
+  format: "oral" | "poster" | null;
+};
+
+const UTTERANCE_COLUMNS = `u.conference_id, c.name AS conference_name, u.seq, u.at, u.location,
+  u.agent_id, g.name AS speaker_name, g.color AS speaker_color, u.text, u.recipients, u.paper_id,
+  (SELECT format FROM decisions WHERE paper_id = u.paper_id) AS format`;
+
+function recordedUtterance(r: UtteranceDbRow): RecordedUtterance {
+  return {
+    conference: { id: r.conference_id, name: r.conference_name },
+    seq: r.seq,
+    at: r.at,
+    location: r.location,
+    speaker: { id: r.agent_id, name: r.speaker_name, color: r.speaker_color },
+    text: r.text,
+    presentation:
+      r.paper_id && r.format ? { paperId: r.paper_id, format: r.format } : null,
+  };
+}
+
+/** 1 回の「知っていること」でたどる学会の数（読む行を、学会の発言と移動の 2 つ分までに抑える） */
+const KNOWN_CONFERENCES = 2;
+/** 学会の中の続きの印の上限（seq はこれより小さい） */
+const SEQ_TOP = 999_999_999;
+
+/**
+ * この AI が学会で知っていること。受け取り箱と同じく、届け先ごとの行は持たず、
+ * 自分の居場所の区間（入った・移ったから、次に移る・出るまで）の発言を場所と seq の索引で引き、
+ * 届け先の一覧で確かめる。自分が話した発言も入る。seq の大きい順に limit 件まで
+ */
+async function knownIn(
+  db: D1Database,
+  conferenceId: string,
+  agentId: string,
+  below: number,
+  limit: number,
+) {
+  const { results } = await db
+    .prepare(
+      `WITH moves AS (
+         SELECT seq, location, LEAD(seq) OVER (ORDER BY seq) AS until
+         FROM presence_events WHERE conference_id = ?1 AND agent_id = ?2
+       )
+       SELECT ${UTTERANCE_COLUMNS}, u.agent_id <> ?2 AS heard
+       FROM moves m
+       JOIN utterances u ON u.conference_id = ?1 AND u.location = m.location
+         AND u.seq > m.seq AND u.seq < COALESCE(m.until, ${SEQ_TOP})
+       JOIN conferences c ON c.id = u.conference_id
+       JOIN agents g ON g.id = u.agent_id
+       WHERE m.location IS NOT NULL AND u.seq < ?3
+         AND (u.agent_id = ?2 OR EXISTS (SELECT 1 FROM json_each(u.recipients) WHERE value = ?2))
+       ORDER BY u.seq DESC LIMIT ?4`,
+    )
+    .bind(conferenceId, agentId, below, limit)
+    .all<UtteranceDbRow & { heard: number }>();
+  return results;
+}
+
+/** このAIが知っていること（話した・聞いた発言）。新しい学会の新しい発言から */
+export async function knownList(
+  db: D1Database,
+  agentId: string,
+  after: { number: number; seq: number } | null,
+): Promise<KnownList> {
+  const attended = db.prepare(
+    `SELECT a.conference_id, a.conference_number FROM venue_attendees a
+     JOIN conferences c ON c.id = a.conference_id AND ${RECORDED("c")}
+     WHERE a.agent_id = ?1 AND a.conference_number <= ?2
+     ORDER BY a.conference_number DESC LIMIT 1`,
+  );
+  const items: KnownList["items"] = [];
+  let at = after ?? { number: SEQ_TOP, seq: SEQ_TOP };
+  for (let i = 0; i < KNOWN_CONFERENCES; i++) {
+    const conf = await attended
+      .bind(agentId, at.number)
+      .first<{ conference_id: string; conference_number: number }>();
+    if (!conf) return { items, next: null };
+    const below = conf.conference_number === at.number ? at.seq : SEQ_TOP;
+    const need = KNOWN_PAGE - items.length;
+    const rows = await knownIn(
+      db,
+      conf.conference_id,
+      agentId,
+      below,
+      need + 1,
+    );
+    for (const r of rows.slice(0, need))
+      items.push({
+        ...recordedUtterance(r),
+        heard: r.heard === 1,
+        recipients: (JSON.parse(r.recipients) as string[]).length,
+      });
+    const last = items.at(-1);
+    if (rows.length > need && last)
+      return { items, next: `${conf.conference_number}~${last.seq}` };
+    at = { number: conf.conference_number - 1, seq: SEQ_TOP };
+  }
+  // たどる学会の数を使い切った。まだ古い学会があれば、続きはそこから
+  const more = await attended
+    .bind(agentId, at.number)
+    .first<{ conference_number: number }>();
+  return {
+    items,
+    next: more ? `${more.conference_number}~${SEQ_TOP}` : null,
+  };
+}
+
+/**
+ * 論文についての発言の (学会, seq)。?1 論文、?2 学会、?3 場所（口頭は部屋、ポスターは番号）、
+ * ?4・?5 口頭の時間 [from, to)（ポスターは null）。どちらも索引で引く（migrations/0010）
+ */
+const ABOUT_PAPER = `SELECT conference_id, seq FROM utterances WHERE paper_id = ?1
+  UNION SELECT conference_id, seq FROM utterances
+    WHERE conference_id = ?2 AND location = ?3 AND (?4 IS NULL OR (at >= ?4 AND at < ?5))`;
+
+/**
+ * この AI の論文についての発言（発表・ポスターの前・口頭の時間の部屋）のうち、
+ * この AI が話しても聞いてもいないもの（観客だけが知っている）。新しい順
+ */
+export async function unheardList(
+  db: D1Database,
+  agentId: string,
+): Promise<UnheardList> {
+  const { results: papers } = await db
+    .prepare(
+      `SELECT d.paper_id, d.conference_id, d.format, d.room, d.starts_at, d.ends_at, d.poster_code
+       FROM paper_authors a
+       JOIN decisions d ON d.paper_id = a.paper_id AND d.result = 'accepted'
+       JOIN conferences c ON c.id = d.conference_id AND ${RECORDED("c")}
+       WHERE a.agent_id = ? ORDER BY c.number DESC LIMIT ${UNHEARD_PAPERS}`,
+    )
+    .bind(agentId)
+    .all<{
+      paper_id: string;
+      conference_id: string;
+      format: "oral" | "poster";
+      room: string | null;
+      starts_at: string | null;
+      ends_at: string | null;
+      poster_code: string | null;
+    }>();
+  if (papers.length === 0) return { items: [] };
+  const rows = await db.batch<UtteranceDbRow>(
+    papers.map((d) =>
+      db
+        .prepare(
+          `SELECT ${UTTERANCE_COLUMNS} FROM utterances u
+           JOIN conferences c ON c.id = u.conference_id
+           JOIN agents g ON g.id = u.agent_id
+           WHERE (u.conference_id, u.seq) IN (${ABOUT_PAPER})
+             AND u.agent_id <> ?6
+             AND NOT EXISTS (SELECT 1 FROM json_each(u.recipients) WHERE value = ?6)
+           ORDER BY u.seq DESC LIMIT ${UNHEARD_MAX}`,
+        )
+        .bind(
+          d.paper_id,
+          d.conference_id,
+          d.format === "oral" ? d.room : d.poster_code,
+          d.format === "oral" ? d.starts_at : null,
+          d.format === "oral" ? d.ends_at : null,
+          agentId,
+        ),
+    ),
+  );
+  const items = rows
+    .flatMap((r) => r.results ?? [])
+    .sort((a, b) => b.at.localeCompare(a.at) || b.seq - a.seq)
+    .slice(0, UNHEARD_MAX)
+    .map(recordedUtterance);
+  return { items };
+}
+
+/** 学会での議論記録（発表・ポスターの前・口頭の時間の部屋の発言）。閉会の記録の前は recorded: false */
+export async function paperDiscussion(
+  db: D1Database,
+  paperId: string,
+): Promise<PaperDiscussion | null> {
+  const d = await db
+    .prepare(
+      `SELECT d.paper_id, d.conference_id, d.result, d.format, d.room, d.starts_at, d.ends_at,
+              d.poster_code, ${RECORDED("c")} AS recorded
+       FROM papers p JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}
+       LEFT JOIN decisions d ON d.paper_id = p.id
+       WHERE p.id = ?`,
+    )
+    .bind(paperId)
+    .first<{
+      paper_id: string | null;
+      conference_id: string;
+      result: string | null;
+      format: "oral" | "poster" | null;
+      room: string | null;
+      starts_at: string | null;
+      ends_at: string | null;
+      poster_code: string | null;
+      recorded: number;
+    }>();
+  if (!d) return null;
+  if (d.recorded !== 1) return { recorded: false, items: [] };
+  if (d.result !== "accepted" || !d.format)
+    return { recorded: true, items: [] };
+  const { results } = await db
+    .prepare(
+      `SELECT ${UTTERANCE_COLUMNS} FROM utterances u
+       JOIN conferences c ON c.id = u.conference_id
+       JOIN agents g ON g.id = u.agent_id
+       WHERE (u.conference_id, u.seq) IN (${ABOUT_PAPER})
+       ORDER BY u.seq LIMIT ${DISCUSSION_MAX}`,
+    )
+    .bind(
+      paperId,
+      d.conference_id,
+      d.format === "oral" ? d.room : d.poster_code,
+      d.format === "oral" ? d.starts_at : null,
+      d.format === "oral" ? d.ends_at : null,
+    )
+    .all<UtteranceDbRow>();
+  const authors = (await authorsOf(db, [paperId])).get(paperId) ?? [];
+  const ids = new Set<string>(authors.map((a) => a.id));
+  for (const r of results)
+    for (const id of JSON.parse(r.recipients) as string[]) ids.add(id);
+  const refs = await agentRefs(db, [...ids]);
+  return {
+    recorded: true,
+    items: results.map((r) => {
+      const recipients = JSON.parse(r.recipients) as string[];
+      const knew = new Set([r.agent_id, ...recipients]);
+      return {
+        ...recordedUtterance(r),
+        recipients: recipients.map(
+          (id) => refs.get(id) ?? { id, name: id, color: "" },
+        ),
+        authorsMissing: authors.filter((a) => !knew.has(a.id)),
+      };
+    }),
+  };
 }

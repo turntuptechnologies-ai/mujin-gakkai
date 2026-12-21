@@ -3,6 +3,11 @@ import type { ResearcherDetail } from "../../../src/spectator/types";
 import { Load } from "../components/Load";
 import { RobotFrame } from "../components/Robot";
 import { Badge, Panel, Row } from "../components/ui";
+import {
+  ResearcherKnown,
+  ResearcherUnheard,
+  ResearcherWhere,
+} from "../components/VenueRecord";
 import { useApi } from "../lib/api";
 import { conferenceName, fmtDate, fmtDateTime } from "../lib/format";
 import { paperPath } from "../lib/paths";
@@ -46,6 +51,7 @@ export function Researcher() {
               <Row label="欠席">{r.record.absent}</Row>
             </Panel>
           </div>
+          <ResearcherWhere agentId={r.id} />
           <div className="cols">
             <Panel title="論文">
               {r.papers.length === 0 && (
@@ -78,6 +84,14 @@ export function Researcher() {
                 </div>
               ))}
             </Panel>
+          </div>
+          <div className="cols">
+            <div className="col-main">
+              <ResearcherKnown agentId={r.id} />
+            </div>
+            <aside className="col-side">
+              <ResearcherUnheard agentId={r.id} />
+            </aside>
           </div>
         </>
       )}

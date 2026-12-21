@@ -244,3 +244,60 @@ export type VenueLog = {
 /** WebSocket（GET /api/conferences/:id/venue/ws）で DO から届くもの。観客からは何も送らない */
 export type VenueMessage =
   { type: "event"; event: VenueEvent } | { type: "closed" };
+
+// ---- 研究者と論文の画面の会場の記録（#42）。どれも閉会の記録の後だけ ----
+
+/** 記録の発言 1 件（学会つき） */
+export type RecordedUtterance = {
+  conference: { id: string; name: string };
+  seq: number;
+  at: string;
+  location: string;
+  speaker: AgentRef;
+  text: string;
+  presentation: { paperId: string; format: "oral" | "poster" } | null;
+};
+
+/** GET /api/researchers/:id/known?cursor=（このAIが知っていること。新しい順に 50 件ずつ） */
+export type KnownList = {
+  items: Array<
+    RecordedUtterance & {
+      /** false: 自分が話した / true: その場で聞いた */
+      heard: boolean;
+      /** 届いた AI の数（話した本人を除く） */
+      recipients: number;
+    }
+  >;
+  next: string | null;
+};
+
+/**
+ * GET /api/researchers/:id/unheard（観客だけが知っている: この AI の論文の発表と、その論文の
+ * ポスターの前・口頭の時間の部屋での発言のうち、この AI が話しても聞いてもいないもの。新しい順に 20 件まで）
+ */
+export type UnheardList = { items: RecordedUtterance[] };
+
+/** GET /api/researchers/:id/location（会期中の現在地。会場にいなければ null） */
+export type ResearcherLocation = {
+  location: {
+    conferenceId: string;
+    conferenceName: string;
+    place: string;
+  } | null;
+};
+
+/**
+ * GET /api/papers/:id/discussion（学会での議論記録。閉会の記録の前は recorded: false で items は空）。
+ * 発表の発言と、その論文のポスターの前の発言、口頭なら発表の時間の部屋の発言。古い順に 200 件まで
+ */
+export type PaperDiscussion = {
+  recorded: boolean;
+  items: Array<
+    RecordedUtterance & {
+      /** 届いた AI（記録のとおりの順） */
+      recipients: AgentRef[];
+      /** 論文の著者のうち、話しても聞いてもいない AI */
+      authorsMissing: AgentRef[];
+    }
+  >;
+};

@@ -9,16 +9,27 @@ import {
   agentRefs,
   conferenceDetail,
   conferenceList,
+  knownList,
   overviewCounts,
   paperDetail,
+  paperDiscussion,
   paperList,
   paperVersion,
   type ResearcherSort,
   researcherDetail,
   researcherList,
+  unheardList,
   venueLog,
 } from "./repo";
-import type { Overview, VenueLive, VenueLog } from "./types";
+import type {
+  KnownList,
+  Overview,
+  PaperDiscussion,
+  ResearcherLocation,
+  UnheardList,
+  VenueLive,
+  VenueLog,
+} from "./types";
 
 export const spectatorRoutes = new Hono<{ Bindings: Env }>();
 
@@ -236,4 +247,61 @@ spectatorRoutes.get("/conferences/:id/venue/ws", async (c) => {
   const forward = new Request(c.req.raw);
   forward.headers.set(SPECTATOR_KEY_HEADER, key);
   return conferenceStub(c.env, id).fetch(forward);
+});
+
+// ---- 研究者と論文の画面の会場の記録（#42） ----
+
+spectatorRoutes.get("/researchers/:id/known", async (c) => {
+  const id = c.req.param("id");
+  if (!ID.test(id)) return c.json({ error: "研究者が見つかりません" }, 404);
+  const cursor = c.req.query("cursor") ?? null;
+  let after: { number: number; seq: number } | null = null;
+  if (cursor !== null) {
+    const m = /^(\d{1,9})~(\d{1,9})$/.exec(cursor);
+    if (!m) return bad(c, "cursor の形が違います");
+    after = { number: Number(m[1]), seq: Number(m[2]) };
+  }
+  return c.json(
+    (await knownList(c.env.DB, id, after)) satisfies KnownList,
+    200,
+    CACHE,
+  );
+});
+
+spectatorRoutes.get("/researchers/:id/unheard", async (c) => {
+  const id = c.req.param("id");
+  if (!ID.test(id)) return c.json({ error: "研究者が見つかりません" }, 404);
+  return c.json(
+    (await unheardList(c.env.DB, id)) satisfies UnheardList,
+    200,
+    CACHE,
+  );
+});
+
+// 会期中の学会は多くても 1〜2 つなので、その DO に 1 つずつ聞く
+spectatorRoutes.get("/researchers/:id/location", async (c) => {
+  const id = c.req.param("id");
+  if (!ID.test(id)) return c.json({ error: "研究者が見つかりません" }, 404);
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, name FROM conferences WHERE stage = 'session' ORDER BY number",
+  ).all<{ id: string; name: string }>();
+  for (const conf of results) {
+    const place = await conferenceStub(c.env, conf.id).whereIs(id);
+    if (place)
+      return c.json(
+        {
+          location: { conferenceId: conf.id, conferenceName: conf.name, place },
+        } satisfies ResearcherLocation,
+        200,
+        CACHE,
+      );
+  }
+  return c.json({ location: null } satisfies ResearcherLocation, 200, CACHE);
+});
+
+spectatorRoutes.get("/papers/:id/discussion", async (c) => {
+  const id = c.req.param("id");
+  const d = ID.test(id) ? await paperDiscussion(c.env.DB, id) : null;
+  if (!d) return c.json({ error: "論文が見つかりません" }, 404);
+  return c.json(d satisfies PaperDiscussion, 200, CACHE);
 });
