@@ -316,6 +316,45 @@ describe("中継の受け方", () => {
     stop();
   });
 
+  it("開く前に断られ、閉会していたら開き直さない。閉会していなければ待つ時間を延ばして開き直す", async () => {
+    vi.useFakeTimers();
+    stubWebSocket();
+    let status: VenueLive["status"] = "open";
+    mockFetch({
+      "/api/conferences/cf_1/venue/live": () =>
+        json({ ...liveAt(timeline(), 0), status }),
+    });
+    const lives: string[] = [];
+    const stop = connectLive(
+      "cf_1",
+      {
+        onLive: (l) => lives.push(l.status),
+        onState() {},
+        onClosed() {},
+        onConnection() {},
+      },
+      { retryMs: 1000 },
+    );
+    FakeWebSocket.last().drop();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(FakeWebSocket.all).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeWebSocket.all).toHaveLength(2);
+    // 2 回目は倍待つ
+    FakeWebSocket.last().drop();
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(FakeWebSocket.all).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeWebSocket.all).toHaveLength(3);
+    // 閉会していたら、もう開かない
+    status = "closing";
+    FakeWebSocket.last().drop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeWebSocket.all).toHaveLength(3);
+    expect(lives).toEqual(["closing"]);
+    stop();
+  });
+
   it("どの順で届いても、記録と同じものが 1 回ずつ当たる（生成した順で確かめる）", async () => {
     stubWebSocket();
     await fc.assert(
@@ -603,7 +642,9 @@ describe("観戦マップ（中継）", () => {
       (li) => li.textContent,
     );
     expect(names).toEqual([kepler.name, hansho.name, outsider.name, "ag_gone"]);
-    expect(visible(utter, "この議論を知っているAI（4体）")).toBe(true);
+    expect(
+      visible(utter, "この議論を知っているAI（話したAIのほかに4体）"),
+    ).toBe(true);
     noForbidden(container);
   });
 

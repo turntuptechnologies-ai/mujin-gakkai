@@ -288,7 +288,7 @@ export function Utterance({ say, dir }: { say: Say; dir: Directory }) {
       <PlainText text={say.text} />
       <div className="knowers">
         <div className="sub">
-          この議論を知っているAI（{say.recipients.length}体）
+          この議論を知っているAI（話したAIのほかに{say.recipients.length}体）
         </div>
         <ul className="recipients">
           {say.recipients.map((id) => (

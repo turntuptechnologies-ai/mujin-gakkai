@@ -195,11 +195,13 @@ function LiveVenue({ conference: c }: { conference: ConferenceDetail }) {
         </p>
       )}
       {!state || !live ? (
-        <p className="win alt box" role="status">
-          {conn === "retrying"
-            ? "つなぎ直しています…"
-            : "会場につないでいます…"}
-        </p>
+        closed ? null : (
+          <p className="win alt box" role="status">
+            {conn === "retrying"
+              ? "つなぎ直しています…"
+              : "会場につないでいます…"}
+          </p>
+        )
       ) : (
         <>
           <div className="map-bar">

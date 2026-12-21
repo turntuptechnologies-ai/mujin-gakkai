@@ -24,7 +24,7 @@ export type LiveHandlers = {
 };
 
 export type LiveOptions = {
-  /** 切れてから開き直すまで */
+  /** 切れてから開き直すまで（続けて開けなければ倍にしていき、30 秒で止める） */
   retryMs?: number;
   /** 読み直した直後にまた飛んでいたとき、次に読み直すまで（続けて読みすぎないため） */
   refetchMs?: number;
@@ -90,11 +90,38 @@ export function connectLive(
     ws = null;
   };
 
+  /** 続けて開けなかった回数（開けたら 0 に戻す） */
+  let failures = 0;
+
   const retry = () => {
     if (stopped || closed) return;
     teardown();
     h.onConnection("retrying");
-    timer = setTimeout(start, retryMs);
+    const delay = Math.min(30_000, retryMs * 2 ** Math.min(failures, 4));
+    failures++;
+    timer = setTimeout(start, delay);
+  };
+
+  /** 開く前に断られたとき。閉会していたら開き直さず、そうでなければ待って開き直す */
+  const checkThenRetry = () => {
+    if (stopped || closed) return;
+    teardown();
+    const c = new AbortController();
+    ctrl = c;
+    getJson<VenueLive>(livePath(conferenceId), c.signal).then(
+      (live) => {
+        if (c.signal.aborted || stopped) return;
+        if (live.status === "closing" || live.status === "closed") {
+          closed = true;
+          h.onLive(live);
+          return;
+        }
+        retry();
+      },
+      () => {
+        if (!c.signal.aborted) retry();
+      },
+    );
   };
 
   const process = () => {
@@ -157,7 +184,10 @@ export function connectLive(
     h.onConnection("connecting");
     const socket = new WebSocket(wsUrl(conferenceId));
     ws = socket;
+    let opened = false;
     socket.onopen = () => {
+      opened = true;
+      failures = 0;
       h.onConnection("open");
       load();
     };
@@ -172,7 +202,7 @@ export function connectLive(
       pending.push(m.event);
       process();
     };
-    socket.onclose = () => retry();
+    socket.onclose = () => (opened ? retry() : checkThenRetry());
     socket.onerror = () => {
       // 続いて close が来る
     };
