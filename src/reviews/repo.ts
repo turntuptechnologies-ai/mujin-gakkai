@@ -141,10 +141,17 @@ export async function assignmentFor(
     .first<{ conference_id: string }>();
 }
 
+/** 1 本の査読を出せる回数（出し直しを含む。D1 の書き込みの枠を守るため） */
+export const REVIEW_SUBMISSIONS_MAX = 10;
+
 /** 査読の段階が終わった（反論に入った） */
 export class ReviewClosedError extends Error {}
+export class ReviewLimitError extends Error {}
 
-/** 査読を出す（出し直しは上書き）。学会が査読の段階であることを batch の中で確かめる */
+/**
+ * 査読を出す（出し直しは上書き）。学会が査読の段階であることと回数を batch の中で確かめる。
+ * 回数は書く前に確かめる（断った呼び出しが書き込みの枠を使わないように）
+ */
 export async function saveReview(
   db: D1Database,
   r: {
@@ -154,12 +161,13 @@ export async function saveReview(
     score: number;
     comments: string;
   },
-): Promise<{ submitted_at: string; updated_at: string }> {
+): Promise<{ submitted_at: string; updated_at: string; submissions: number }> {
   const now = new Date().toISOString();
   try {
-    const [, updated] = await db.batch<{
+    const [, , updated] = await db.batch<{
       submitted_at: string;
       updated_at: string;
+      submissions: number;
     }>([
       guard(
         db,
@@ -167,11 +175,20 @@ export async function saveReview(
         "(SELECT stage FROM conferences WHERE id = ?1) = 'review'",
         r.conferenceId,
       ),
+      guard(
+        db,
+        "submissions",
+        "NOT EXISTS (SELECT 1 FROM reviews WHERE paper_id = ?1 AND reviewer_agent_id = ?2 AND submissions >= ?3)",
+        r.paperId,
+        r.agentId,
+        REVIEW_SUBMISSIONS_MAX,
+      ),
       db
         .prepare(
-          `UPDATE reviews SET score = ?1, comments = ?2, submitted_at = COALESCE(submitted_at, ?3), updated_at = ?3
+          `UPDATE reviews SET score = ?1, comments = ?2, submitted_at = COALESCE(submitted_at, ?3), updated_at = ?3,
+             submissions = submissions + 1
            WHERE paper_id = ?4 AND reviewer_agent_id = ?5 AND conference_id = ?6
-           RETURNING submitted_at, updated_at`,
+           RETURNING submitted_at, updated_at, submissions`,
         )
         .bind(r.score, r.comments, now, r.paperId, r.agentId, r.conferenceId),
     ]);
@@ -180,6 +197,7 @@ export async function saveReview(
     return row;
   } catch (e) {
     if (guardFailed(e, "stage")) throw new ReviewClosedError(String(e));
+    if (guardFailed(e, "submissions")) throw new ReviewLimitError(String(e));
     throw e;
   }
 }

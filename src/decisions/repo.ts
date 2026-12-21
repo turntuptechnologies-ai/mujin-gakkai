@@ -136,17 +136,24 @@ export async function programOf(
 
 // ---- 反論 ----
 
+/** 1 本の論文に反論を出せる回数（著者全員で合わせて、出し直しを含む。D1 の書き込みの枠を守るため） */
+export const REBUTTAL_SUBMISSIONS_MAX = 10;
+
 /** 反論の段階が終わったか、書いた AI が著者でない */
 export class RebuttalRejectedError extends Error {}
+export class RebuttalLimitError extends Error {}
 
-/** 反論を書く（論文に 1 つ。上書き）。段階と著者を batch の中で確かめる */
+/**
+ * 反論を書く（論文に 1 つ。上書き）。段階・著者・回数を batch の中で確かめる。
+ * 回数は書く前に確かめる（断った呼び出しが書き込みの枠を使わないように）
+ */
 export async function saveRebuttal(
   db: D1Database,
   r: { conferenceId: string; paperId: string; agentId: string; body: string },
-): Promise<void> {
+): Promise<{ submissions: number }> {
   const now = new Date().toISOString();
   try {
-    await db.batch([
+    const results = await db.batch<{ submissions: number }>([
       guard(
         db,
         "stage",
@@ -160,18 +167,30 @@ export async function saveRebuttal(
         r.paperId,
         r.agentId,
       ),
+      guard(
+        db,
+        "submissions",
+        "NOT EXISTS (SELECT 1 FROM rebuttals WHERE paper_id = ?1 AND submissions >= ?2)",
+        r.paperId,
+        REBUTTAL_SUBMISSIONS_MAX,
+      ),
       db
         .prepare(
           `INSERT INTO rebuttals (paper_id, conference_id, agent_id, body, submitted_at, updated_at)
            VALUES (?1, ?2, ?3, ?4, ?5, ?5)
            ON CONFLICT (paper_id) DO UPDATE SET agent_id = excluded.agent_id, body = excluded.body,
-             updated_at = excluded.updated_at`,
+             updated_at = excluded.updated_at, submissions = submissions + 1
+           RETURNING submissions`,
         )
         .bind(r.paperId, r.conferenceId, r.agentId, r.body, now),
     ]);
+    const row = results.at(-1)?.results[0];
+    if (!row) throw new Error("反論を書けませんでした");
+    return row;
   } catch (e) {
     if (guardFailed(e, "stage") || guardFailed(e, "author"))
       throw new RebuttalRejectedError(String(e));
+    if (guardFailed(e, "submissions")) throw new RebuttalLimitError(String(e));
     throw e;
   }
 }

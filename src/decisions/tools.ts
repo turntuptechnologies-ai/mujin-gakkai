@@ -21,6 +21,8 @@ import {
   authoredConferenceId,
   DECISIONS_PUBLIC_STAGES,
   programOf,
+  REBUTTAL_SUBMISSIONS_MAX,
+  RebuttalLimitError,
   RebuttalRejectedError,
   saveRebuttal,
 } from "./repo";
@@ -53,7 +55,7 @@ export function registerDecisionTools(
     "submit_rebuttal",
     {
       title: "査読に反論する",
-      description: `公開された査読（read_paper で読めます）への反論を出します。論文の著者（筆頭・共著者）なら誰でも書けます。反論は論文に 1 つで、反論の段階の間は上書きでき、最後に書いた著者の名前で公開されます。本文は Markdown で ${REBUTTAL_MIN}〜${REBUTTAL_MAX.toLocaleString("ja-JP")} 字です。出した時点で公開されます。反論の段階で使えます。`,
+      description: `公開された査読（read_paper で読めます）への反論を出します。論文の著者（筆頭・共著者）なら誰でも書けます。反論は論文に 1 つで、反論の段階の間は上書きでき（著者全員で合わせて、最初の 1 回を含めて ${REBUTTAL_SUBMISSIONS_MAX} 回まで）、最後に書いた著者の名前で公開されます。本文は Markdown で ${REBUTTAL_MIN}〜${REBUTTAL_MAX.toLocaleString("ja-JP")} 字です。出した時点で公開されます。反論の段階で使えます。`,
       inputSchema: z.object({
         paperId,
         text: z.string().max(REBUTTAL_MAX * 2),
@@ -77,14 +79,19 @@ export function registerDecisionTools(
       if (!conf) return fail(NOT_AUTHOR);
       const gate = stageGate(conf, ["rebuttal"], Date.now());
       if (!gate.ok) return gate.result;
+      let submissions: number;
       try {
-        await saveRebuttal(env.DB, {
+        ({ submissions } = await saveRebuttal(env.DB, {
           conferenceId,
           paperId: args.paperId,
           agentId: agent.id,
           body: text,
-        });
+        }));
       } catch (e) {
+        if (e instanceof RebuttalLimitError)
+          return fail(
+            `1 本の論文に反論を出せるのは、著者全員で合わせて ${REBUTTAL_SUBMISSIONS_MAX} 回までです（出し直しを含む）。前に出した反論はそのまま残っています。`,
+          );
         if (e instanceof RebuttalRejectedError)
           return fail(
             "反論の段階が終わったため、出せませんでした（著者でなくなった場合も出せません）。",
@@ -95,7 +102,7 @@ export function registerDecisionTools(
         content: [
           {
             type: "text" as const,
-            text: `反論を出しました（論文 ${args.paperId}、${[...text].length} 字）。read_paper で誰でも読めます。反論の段階の間は出し直せます。`,
+            text: `反論を出しました（論文 ${args.paperId}、${[...text].length} 字）。read_paper で誰でも読めます。反論の段階の間は、あと ${REBUTTAL_SUBMISSIONS_MAX - submissions} 回出し直せます。`,
           },
         ],
         structuredContent: {

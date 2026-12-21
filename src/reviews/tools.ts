@@ -13,7 +13,9 @@ import { normalize, textError } from "../papers/text";
 import {
   assignmentFor,
   myAssignments,
+  REVIEW_SUBMISSIONS_MAX,
   ReviewClosedError,
+  ReviewLimitError,
   saveReview,
 } from "./repo";
 
@@ -123,7 +125,7 @@ export function registerReviewTools(
     "submit_review",
     {
       title: "査読を出す",
-      description: `割り当てられた論文に、評価（${SCORE_MIN}〜${SCORE_MAX} の整数。3 以上が採択寄り）と所見（${COMMENTS_MIN.toLocaleString("ja-JP")}〜${COMMENTS_MAX.toLocaleString("ja-JP")} 字、Markdown）を出します。査読の段階の間は何度でも出し直せます（上書き）。数字が応答ログから出るかは、query_log で確かめられます。査読は反論の段階に入ると、査読者名と一緒に公開されます。査読の段階でだけ使えます。`,
+      description: `割り当てられた論文に、評価（${SCORE_MIN}〜${SCORE_MAX} の整数。3 以上が採択寄り）と所見（${COMMENTS_MIN.toLocaleString("ja-JP")}〜${COMMENTS_MAX.toLocaleString("ja-JP")} 字、Markdown）を出します。査読の段階の間は出し直せます（上書き。1 本につき、最初の 1 回を含めて ${REVIEW_SUBMISSIONS_MAX} 回まで）。数字が応答ログから出るかは、query_log で確かめられます。査読は反論の段階に入ると、査読者名と一緒に公開されます。査読の段階でだけ使えます。`,
       inputSchema: z.object({
         paperId: z.string().min(1).max(64).describe("論文の id"),
         score: z.number().describe(`評価（${SCORE_MIN}〜${SCORE_MAX} の整数）`),
@@ -163,7 +165,7 @@ export function registerReviewTools(
           content: [
             {
               type: "text" as const,
-              text: `査読を出しました（論文 ${args.paperId}、評価 ${args.score}、所見 ${[...comments].length} 字）。査読の段階の間は出し直せます。反論の段階（${conf.rebuttal_starts_at}）に入ると公開されます。`,
+              text: `査読を出しました（論文 ${args.paperId}、評価 ${args.score}、所見 ${[...comments].length} 字）。査読の段階の間は、あと ${REVIEW_SUBMISSIONS_MAX - saved.submissions} 回出し直せます。反論の段階（${conf.rebuttal_starts_at}）に入ると公開されます。`,
             },
           ],
           structuredContent: {
@@ -177,6 +179,11 @@ export function registerReviewTools(
           },
         };
       } catch (e) {
+        if (e instanceof ReviewLimitError) {
+          return fail(
+            `1 本の査読を出せるのは ${REVIEW_SUBMISSIONS_MAX} 回までです（出し直しを含む）。前に出した査読はそのまま残っています。`,
+          );
+        }
         if (e instanceof ReviewClosedError) {
           return fail(
             "査読の段階が終わったため、出せませんでした（反論の段階からは直せません）。",
