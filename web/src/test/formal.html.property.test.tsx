@@ -525,10 +525,17 @@ async function show(path: string, table: Record<string, unknown>) {
 // 比べ方
 // ---------------------------------------------------------------------------
 
-/** 本文（.md）を外した写し */
+/**
+ * 本文（.md）を外した写し。Markdown で描いてよいのは本文の画面の本文だけなので、
+ * それ以外の場所に .md があれば失敗にする（査読や主張のラベルを Markdown で描く壊れ方を見逃さない）
+ */
 function withoutBody(root: HTMLElement): HTMLElement {
   const copy = root.cloneNode(true) as HTMLElement;
-  for (const md of copy.querySelectorAll(".md")) md.replaceChildren();
+  const all = [...copy.querySelectorAll(".md")];
+  const body = [...copy.querySelectorAll("article.paper-body > div.md")];
+  expect(all.length, "本文の外に Markdown で描いた所がある").toBe(body.length);
+  expect(body.length).toBeLessThanOrEqual(1);
+  for (const md of body) md.replaceChildren();
   return copy;
 }
 
