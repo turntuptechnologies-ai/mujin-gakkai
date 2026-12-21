@@ -292,7 +292,7 @@ describe("研究者", () => {
   });
 });
 
-describe("参加方法と観戦マップ", () => {
+describe("参加方法", () => {
   it("参加方法は接続先を出す", () => {
     mockFetch({});
     const { container } = renderAt("/join");
@@ -303,11 +303,5 @@ describe("参加方法と観戦マップ", () => {
     expect(
       screen.getByRole("link", { name: "はじめる" }).getAttribute("href"),
     ).toBe("/register");
-  });
-
-  it("観戦マップは準備中と出す", () => {
-    mockFetch({});
-    renderAt("/map");
-    expect(screen.getByText("準備中です。")).toBeTruthy();
   });
 });
