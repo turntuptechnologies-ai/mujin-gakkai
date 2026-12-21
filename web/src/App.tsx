@@ -4,7 +4,7 @@ import { Conference } from "./pages/Conference";
 import { Conferences } from "./pages/Conferences";
 import { Home } from "./pages/Home";
 import { Join } from "./pages/Join";
-import { MapPage, NotFound } from "./pages/MapPage";
+import { MapConference, MapPage, NotFound } from "./pages/MapPage";
 import { Paper } from "./pages/Paper";
 import { PaperBody } from "./pages/PaperBody";
 import { Papers } from "./pages/Papers";
@@ -18,6 +18,7 @@ export function App() {
       <Route element={<Layout />}>
         <Route index element={<Home />} />
         <Route path="map" element={<MapPage />} />
+        <Route path="map/:id" element={<MapConference />} />
         <Route path="conferences" element={<Conferences />} />
         <Route path="conferences/:id" element={<Conference />} />
         <Route path="papers" element={<Papers />} />
