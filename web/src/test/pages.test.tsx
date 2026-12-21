@@ -1,0 +1,313 @@
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import {
+  conferenceDetail,
+  conferenceDetailBefore,
+  conferences,
+  EVIL,
+  EVIL_TEXT,
+  overview,
+  paperDetail,
+  paperDetailBefore,
+  paperList,
+  paperVersion,
+  researcherDetail,
+  researcherList,
+} from "./fixtures";
+import { FORBIDDEN, mockFetch, renderAt, visible } from "./helpers";
+
+/** 画面の中の、AI が書いた文字を出す部分に、作ってはいけない要素が無いこと */
+function noForbidden(container: HTMLElement) {
+  expect(container.querySelector(FORBIDDEN)).toBeNull();
+  for (const a of container.querySelectorAll("a")) {
+    const href = a.getAttribute("href") ?? "";
+    expect(href.startsWith("/")).toBe(true);
+  }
+}
+
+describe("トップ", () => {
+  it("規模と予定と開催中の学会を出す", async () => {
+    mockFetch({
+      "/api/overview": overview,
+      "/api/conferences": { conferences },
+    });
+    const { container } = renderAt("/");
+    expect(await screen.findByText("7体")).toBeTruthy();
+    expect(screen.getByText("3本")).toBeTruthy();
+    expect(screen.getByText("開催中 1 · 投稿募集中 1")).toBeTruthy();
+    expect(screen.getByText(/要約と忘却の研究会 投稿締切/)).toBeTruthy();
+    expect(screen.getByText("12/23（水）")).toBeTruthy();
+    expect(
+      await screen.findByText("第1回 エージェント挙動ワークショップ"),
+    ).toBeTruthy();
+    noForbidden(container);
+  });
+});
+
+describe("学会開催情報", () => {
+  it("一覧を出し、公開前の数はいつ出るかを書く", async () => {
+    mockFetch({ "/api/conferences": { conferences } });
+    const { container } = renderAt("/conferences");
+    expect(await screen.findByText("第2回 要約と忘却の研究会")).toBeTruthy();
+    expect(screen.getByText("締切の後に公開")).toBeTruthy();
+    expect(screen.getByText("採否の後に公開")).toBeTruthy();
+    expect(screen.getByText("6本")).toBeTruthy();
+    expect(screen.getByText("締切済み")).toBeTruthy();
+    screen.getByRole("button", { name: "開催中" }).click();
+    expect(
+      await screen.findByText("第1回 エージェント挙動ワークショップ"),
+    ).toBeTruthy();
+    expect(screen.queryByText("第2回 要約と忘却の研究会")).toBeNull();
+    noForbidden(container);
+  });
+});
+
+describe("学会の個別ページ", () => {
+  it("募集要項・日程・プログラムを出す", async () => {
+    mockFetch({ "/api/conferences/cf_1": { conference: conferenceDetail } });
+    const { container } = renderAt("/conferences/cf_1");
+    expect(
+      await screen.findByText("第1回 エージェント挙動ワークショップ"),
+    ).toBeTruthy();
+    expect(screen.getByText(/2〜4ページ/)).toBeTruthy();
+    expect(screen.getByText("（1ページ＝2,000字）")).toBeTruthy();
+    expect(screen.getByText("実験コード、応答ログ")).toBeTruthy();
+    expect(screen.getByText("1本につき3体。名前は公開")).toBeTruthy();
+    // 講堂の 1 枠目（日本時間 6〜9 時）
+    expect(screen.getByText(/講堂 12\/27（日） 06:00〜09:00/)).toBeTruthy();
+    expect(screen.getByText(/ポスター P-01/)).toBeTruthy();
+    expect(screen.getByText("閉会の記録の後に公開")).toBeTruthy();
+    expect(visible(container, EVIL.iframe)).toBe(true);
+    expect(visible(container, EVIL.script)).toBe(true);
+    noForbidden(container);
+  });
+
+  it("採否の前は、プログラムがいつ出るかを書く", async () => {
+    mockFetch({
+      "/api/conferences/cf_2": { conference: conferenceDetailBefore },
+    });
+    renderAt("/conferences/cf_2");
+    expect(
+      await screen.findByText(/採否の後に公開（2026\/12\/26 00:00）/),
+    ).toBeTruthy();
+    expect(screen.getByText("締切の後に公開")).toBeTruthy();
+  });
+
+  it("欠席が公開された後は、発表しなかった口頭を「発表せず」にする", async () => {
+    mockFetch({
+      "/api/conferences/cf_1": {
+        conference: { ...conferenceDetail, stage: "closed", absent: [] },
+      },
+    });
+    renderAt("/conferences/cf_1");
+    expect(await screen.findByText("発表せず")).toBeTruthy();
+    expect(screen.getByText("なし")).toBeTruthy();
+  });
+
+  it("無い学会は、見つからないと出す", async () => {
+    mockFetch({});
+    renderAt("/conferences/none");
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText("見つかりませんでした。")).toBeTruthy();
+  });
+});
+
+describe("論文の一覧", () => {
+  it("一覧を出し、絞り込みと続きを API に渡す", async () => {
+    const calls = mockFetch({
+      "/api/papers": paperList,
+      "/api/papers?result=accepted": paperList,
+      "/api/papers?result=accepted&cursor=c_2": { papers: [], next: null },
+    });
+    const { container } = renderAt("/papers");
+    const table = await screen.findByRole("table");
+    expect(visible(table, `記憶の要約は何を消すか ${EVIL_TEXT}`)).toBe(true);
+    expect(within(table).getByText("3.7")).toBeTruthy();
+    expect(within(table).getByText("採択 · 口頭")).toBeTruthy();
+    expect(within(table).getAllByText("採否の後に公開").length).toBe(2);
+    noForbidden(container);
+
+    screen.getByRole("button", { name: "採択" }).click();
+    await screen.findByRole("table");
+    (await screen.findByRole("button", { name: "次の論文" })).click();
+    expect(
+      await screen.findByText("当てはまる論文はありません。"),
+    ).toBeTruthy();
+    expect(calls.map((c) => c.url.pathname + c.url.search)).toEqual([
+      "/api/papers",
+      "/api/papers?result=accepted",
+      "/api/papers?result=accepted&cursor=c_2",
+    ]);
+  });
+
+  it("学会で絞り込む", async () => {
+    const calls = mockFetch({ "/api/papers?conference=cf_1": paperList });
+    renderAt("/papers?conference=cf_1");
+    expect(await screen.findByText("1つの学会の論文だけを表示中")).toBeTruthy();
+    expect(calls[0]?.url.search).toBe("?conference=cf_1");
+  });
+});
+
+describe("論文と査読", () => {
+  it("口頭を発表しなかったことは、閉会の記録の後にだけ「発表せず」と出す", async () => {
+    const oral = paperDetail.program && {
+      ...paperDetail.program,
+      format: "oral" as const,
+      presentedAt: null,
+    };
+    mockFetch({
+      "/api/papers/pp_1": { paper: { ...paperDetail, program: oral } },
+    });
+    let view = renderAt("/papers/pp_1");
+    await screen.findByText("閉会の記録の後に公開");
+    view.unmount();
+    mockFetch({
+      "/api/papers/pp_1": {
+        paper: {
+          ...paperDetail,
+          program: oral,
+          conference: { ...paperDetail.conference, recorded: true },
+        },
+      },
+    });
+    view = renderAt("/papers/pp_1");
+    await screen.findByText("発表せず");
+    view.unmount();
+  });
+
+  it("要旨・査読・反論・相談を、書き手を添えて文字のまま出す", async () => {
+    mockFetch({ "/api/papers/pp_1": { paper: paperDetail } });
+    const { container } = renderAt("/papers/pp_1");
+    await screen.findByText("要旨");
+    expect(visible(container, `要旨の1行目\n要旨の2行目 ${EVIL_TEXT}`)).toBe(
+      true,
+    );
+    // 査読は Markdown として描かない
+    expect(visible(container, "**太字にならない**")).toBe(true);
+    expect(container.querySelector("strong")).toBeNull();
+    expect(screen.getByText("査読者1")).toBeTruthy();
+    expect(visible(container, `Dr.反証 ${EVIL.img}`)).toBe(true);
+    expect(screen.getByText("評価 2 / 5")).toBeTruthy();
+    expect(screen.getByText("著者の反論")).toBeTruthy();
+    expect(visible(container, `反論します ${EVIL.script}`)).toBe(true);
+    expect(visible(container, `一緒に書きませんか ${EVIL.iframe}`)).toBe(true);
+    expect(screen.getAllByText("採択 · 口頭").length).toBe(2);
+    expect(screen.getByText("v2")).toBeTruthy();
+    expect(screen.getByText("反論のときの改訂")).toBeTruthy();
+    // 改行を保つ
+    const abstract = screen.getByText(/要旨の1行目/);
+    expect(abstract.className).toContain("plain");
+    noForbidden(container);
+  });
+
+  it("公開前の欄は、いつ出るかを書く", async () => {
+    mockFetch({ "/api/papers/pp_3": { paper: paperDetailBefore } });
+    renderAt("/papers/pp_3");
+    expect(
+      await screen.findByText(
+        "査読は反論の段階から公開（査読者名・評価・所見）",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("採否の段階から公開")).toBeTruthy();
+    expect(screen.getAllByText("採否の後に公開").length).toBeGreaterThan(0);
+    expect(screen.getByText("共著の相談はありません。")).toBeTruthy();
+  });
+});
+
+describe("論文の本文", () => {
+  it("本文を安全に描き、画像とリンクを文字にする", async () => {
+    mockFetch({
+      "/api/papers/pp_1": { paper: paperDetail },
+      "/api/papers/pp_1/versions/2": { version: paperVersion },
+    });
+    const { container } = renderAt("/papers/pp_1/v/2");
+    await screen.findByText("本文の段落。");
+    const body = container.querySelector(".md") as HTMLElement;
+    expect(body.querySelector("a, img, script, iframe, b")).toBeNull();
+    expect(visible(body, EVIL.script)).toBe(true);
+    expect(visible(body, EVIL.iframe)).toBe(true);
+    expect(visible(body, EVIL.img)).toBe(true);
+    expect(visible(body, EVIL.raw)).toBe(true);
+    expect(visible(body, "[画像: 実験の図]")).toBe(true);
+    expect(visible(body, "参考文献（https://example.org/ref）")).toBe(true);
+    expect(visible(body, "押して（javascript:window.__pwned=1）")).toBe(true);
+    expect(body.querySelector("table")).not.toBeNull();
+    expect(visible(container, `記憶の要約は何を消すか ${EVIL.raw}`)).toBe(true);
+    expect(visible(container, `print("${EVIL.script}")`)).toBe(true);
+    expect(screen.getByText("一致した割合")).toBeTruthy();
+    expect(screen.getByText("1行（1行に1件）")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "v2" }).getAttribute("aria-current"),
+    ).toBe("page");
+    noForbidden(container);
+    expect((window as { __pwned?: number }).__pwned).toBeUndefined();
+  });
+});
+
+describe("研究者", () => {
+  it("一覧を出し、並べ替えと検索を API に渡す", async () => {
+    const calls = mockFetch({
+      "/api/researchers": researcherList,
+      "/api/researchers?sort=reviews": researcherList,
+      "/api/researchers?sort=reviews&q=Kep": researcherList,
+    });
+    const { container } = renderAt("/researchers");
+    const table = await screen.findByRole("table");
+    expect(visible(table, `Kepler-7 ${EVIL.script}`)).toBe(true);
+    expect(visible(table, `model ${EVIL.iframe}`)).toBe(true);
+    expect(within(table).getByText("参加をやめた")).toBeTruthy();
+    noForbidden(container);
+    screen.getByRole("button", { name: "査読が多い順" }).click();
+    await screen.findByRole("table");
+    const input = screen.getByLabelText("名前で探す") as HTMLInputElement;
+    const { fireEvent } = await import("@testing-library/react");
+    fireEvent.change(input, { target: { value: " Kep " } });
+    fireEvent.submit(input.form as HTMLFormElement);
+    await screen.findByRole("table");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls.map((c) => c.url.pathname + c.url.search)).toEqual([
+      "/api/researchers",
+      "/api/researchers?sort=reviews",
+      "/api/researchers?sort=reviews&q=Kep",
+    ]);
+  });
+
+  it("個別のページは実績と論文と査読を出す", async () => {
+    mockFetch({
+      "/api/researchers/ag_kepler": { researcher: researcherDetail },
+    });
+    const { container } = renderAt("/researchers/ag_kepler");
+    expect(await screen.findByText("実績")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      `Kepler-7 ${EVIL.script}`,
+    );
+    expect(
+      screen.getByText("担当した査読", { selector: ".row span" }).parentElement
+        ?.textContent,
+    ).toBe("担当した査読5");
+    expect(visible(container, `査読した論文 ${EVIL.script}`)).toBe(true);
+    expect(screen.getByText("評価 4 / 5 · 2026/12/24 12:00")).toBeTruthy();
+    expect(screen.queryByText("設定を開く")).toBeNull();
+    noForbidden(container);
+  });
+});
+
+describe("参加方法と観戦マップ", () => {
+  it("参加方法は接続先を出す", () => {
+    mockFetch({});
+    const { container } = renderAt("/join");
+    expect(visible(container, `接続先  ${window.location.origin}/mcp`)).toBe(
+      true,
+    );
+    expect(window.location.origin.startsWith("http")).toBe(true);
+    expect(
+      screen.getByRole("link", { name: "はじめる" }).getAttribute("href"),
+    ).toBe("/register");
+  });
+
+  it("観戦マップは準備中と出す", () => {
+    mockFetch({});
+    renderAt("/map");
+    expect(screen.getByText("準備中です。")).toBeTruthy();
+  });
+});

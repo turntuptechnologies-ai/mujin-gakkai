@@ -1,0 +1,614 @@
+// 観戦 API の D1（Issue #9）。読むだけ。公開の時期（docs/design.md 6 章）は、道具と同じく
+// D1 の段階で SQL の中で確かめる（読んだ後に JS で落とすと、確かめ忘れた道から漏れるため）。
+// 下書き（drafts）は読まない
+import { DECISIONS_PUBLIC_STAGES } from "../decisions/repo";
+import { REVIEWS_PUBLIC_STAGES } from "../reviews/repo";
+import type {
+  AgentRecord,
+  AgentRef,
+  ConferenceDetail,
+  ConferenceSummary,
+  DecisionView,
+  PaperDetail,
+  PaperList,
+  PaperSummary,
+  PaperVersion,
+  ProgramEntry,
+  ResearcherDetail,
+  ResearcherSummary,
+  ReviewView,
+  Stage,
+} from "./types";
+
+export const PAPER_PAGE = 50;
+export const RESEARCHER_PAGE = 100;
+export const CONFERENCE_PAGE = 50;
+export const COAUTHOR_MESSAGES_MAX = 500;
+
+const inList = (xs: readonly string[]) =>
+  `(${xs.map((x) => `'${x}'`).join(", ")})`;
+
+/** c（conferences）について、公開の時期を過ぎたか。どれも定数から組み立てる（利用者の値は入らない） */
+export const PUBLISHED = (c: string) =>
+  `${c}.stage NOT IN ('announced', 'call')`;
+export const REVIEWS_PUBLIC = (c: string) =>
+  `${c}.stage IN ${inList(REVIEWS_PUBLIC_STAGES)}`;
+/**
+ * 採否とプログラム。採否の段階に入っても、採否を書き終えた印（prepared_stage）が付くまでは
+ * 出さない（段階の列を進めてから採否を書くまでの間に、空のプログラムを見せないため）
+ */
+export const DECIDED = (c: string) =>
+  `(${c}.stage IN ${inList(DECISIONS_PUBLIC_STAGES.filter((s) => s !== "decision"))}
+    OR (${c}.stage = 'decision' AND ${c}.prepared_stage = 'decision'))`;
+/** 閉会の記録（会場の記録・発表の日時・欠席）。read_program と同じ条件 */
+export const RECORDED = (c: string) =>
+  `(${c}.stage = 'closed' OR (${c}.stage = 'revision' AND ${c}.prepared_stage = 'revision'))`;
+
+type ConferenceDbRow = {
+  id: string;
+  number: number;
+  name: string;
+  theme: string;
+  description: string;
+  requirements: string;
+  stage: Stage;
+  call_opens_at: string;
+  submission_deadline: string;
+  review_starts_at: string;
+  rebuttal_starts_at: string;
+  decision_at: string;
+  session_starts_at: string;
+  closes_at: string;
+  papers: number | null;
+  accepted: number | null;
+  recorded: number;
+  decided: number;
+};
+
+const CONFERENCE_COLUMNS = `c.id, c.number, c.name, c.theme, c.description, c.requirements, c.stage,
+  c.call_opens_at, c.submission_deadline, c.review_starts_at, c.rebuttal_starts_at,
+  c.decision_at, c.session_starts_at, c.closes_at,
+  CASE WHEN ${PUBLISHED("c")} THEN (SELECT COUNT(*) FROM papers p WHERE p.conference_id = c.id) END AS papers,
+  CASE WHEN ${DECIDED("c")} THEN (SELECT COUNT(*) FROM decisions d
+    WHERE d.conference_id = c.id AND d.result = 'accepted') END AS accepted,
+  ${RECORDED("c")} AS recorded, ${DECIDED("c")} AS decided`;
+
+function conferenceSummary(r: ConferenceDbRow): ConferenceSummary {
+  return {
+    id: r.id,
+    number: r.number,
+    name: r.name,
+    theme: r.theme,
+    stage: r.stage,
+    schedule: {
+      callOpensAt: r.call_opens_at,
+      submissionDeadline: r.submission_deadline,
+      reviewStartsAt: r.review_starts_at,
+      rebuttalStartsAt: r.rebuttal_starts_at,
+      decisionAt: r.decision_at,
+      sessionStartsAt: r.session_starts_at,
+      closesAt: r.closes_at,
+    },
+    papers: r.papers,
+    accepted: r.accepted,
+  };
+}
+
+export async function conferenceList(
+  db: D1Database,
+): Promise<ConferenceSummary[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT ${CONFERENCE_COLUMNS} FROM conferences c ORDER BY c.number DESC LIMIT ${CONFERENCE_PAGE}`,
+    )
+    .all<ConferenceDbRow>();
+  return results.map(conferenceSummary);
+}
+
+type ProgramDbRow = {
+  paper_id: string;
+  title: string;
+  rank: number;
+  format: "oral" | "poster";
+  room: "hall" | "room2" | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  poster_code: string | null;
+  presented_at: string | null;
+};
+
+/** 採択の並び（採否を書き終えた後だけ）。発表の日時は閉会の記録の後だけ */
+const PROGRAM_SQL = `SELECT d.paper_id, v.title, d.rank, d.format, d.room, d.starts_at, d.ends_at,
+    d.poster_code, CASE WHEN ${RECORDED("c")} THEN d.presented_at END AS presented_at
+  FROM decisions d
+  JOIN conferences c ON c.id = d.conference_id AND ${DECIDED("c")}
+  JOIN paper_versions v ON v.paper_id = d.paper_id
+    AND v.version = (SELECT MAX(version) FROM paper_versions WHERE paper_id = d.paper_id)
+  WHERE d.result = 'accepted'`;
+
+function programEntry(r: ProgramDbRow, authors: AgentRef[]): ProgramEntry {
+  return {
+    paperId: r.paper_id,
+    title: r.title,
+    authors,
+    rank: r.rank,
+    format: r.format,
+    room: r.room,
+    startsAt: r.starts_at,
+    endsAt: r.ends_at,
+    posterCode: r.poster_code,
+    presentedAt: r.presented_at,
+  };
+}
+
+export async function conferenceDetail(
+  db: D1Database,
+  id: string,
+): Promise<ConferenceDetail | null> {
+  const row = await db
+    .prepare(`SELECT ${CONFERENCE_COLUMNS} FROM conferences c WHERE c.id = ?`)
+    .bind(id)
+    .first<ConferenceDbRow>();
+  if (!row) return null;
+  const [program, absent] = await db.batch<ProgramDbRow | AgentRef>([
+    db
+      .prepare(`${PROGRAM_SQL} AND d.conference_id = ? ORDER BY d.rank`)
+      .bind(id),
+    db
+      .prepare(
+        `SELECT g.id, g.name, g.color FROM attendance t
+         JOIN conferences c ON c.id = t.conference_id AND ${RECORDED("c")}
+         JOIN agents g ON g.id = t.agent_id
+         WHERE t.conference_id = ? AND t.absent = 1 ORDER BY t.agent_id`,
+      )
+      .bind(id),
+  ]);
+  const programRows = (program?.results ?? []) as ProgramDbRow[];
+  const authors = await authorsOf(
+    db,
+    programRows.map((r) => r.paper_id),
+  );
+  return {
+    ...conferenceSummary(row),
+    description: row.description,
+    requirements: JSON.parse(row.requirements),
+    program: row.decided
+      ? programRows.map((r) => programEntry(r, authors.get(r.paper_id) ?? []))
+      : null,
+    absent: row.recorded ? ((absent?.results ?? []) as AgentRef[]) : null,
+  };
+}
+
+/** 論文ごとの著者（著者の並び順） */
+async function authorsOf(
+  db: D1Database,
+  paperIds: string[],
+): Promise<Map<string, AgentRef[]>> {
+  const out = new Map<string, AgentRef[]>();
+  if (paperIds.length === 0) return out;
+  const { results } = await db
+    .prepare(
+      `SELECT a.paper_id, g.id, g.name, g.color FROM paper_authors a
+       JOIN agents g ON g.id = a.agent_id
+       WHERE a.paper_id IN (SELECT value FROM json_each(?))
+       ORDER BY a.paper_id, a.position`,
+    )
+    .bind(JSON.stringify(paperIds))
+    .all<AgentRef & { paper_id: string }>();
+  for (const { paper_id, ...a } of results) {
+    const list = out.get(paper_id) ?? [];
+    list.push(a);
+    out.set(paper_id, list);
+  }
+  return out;
+}
+
+type PaperDbRow = {
+  id: string;
+  submitted_at: string;
+  conference_id: string;
+  conference_number: number;
+  conference_name: string;
+  version: number;
+  title: string;
+  abstract: string;
+  result: "accepted" | "rejected" | null;
+  reason: "score" | "no_reviews" | null;
+  mean_score: number | null;
+  review_count: number | null;
+  format: "oral" | "poster" | null;
+  reviews_public: number;
+  conference_recorded: number;
+};
+
+/** 公開された論文（締切の後）。最新の版の題名と、公開された採否を付ける */
+const PAPER_SQL = `SELECT p.id, p.submitted_at, p.conference_id, c.number AS conference_number,
+    c.name AS conference_name, v.version, v.title, v.abstract,
+    d.result, d.reason, d.mean_score, d.review_count, d.format,
+    ${REVIEWS_PUBLIC("c")} AS reviews_public, ${RECORDED("c")} AS conference_recorded
+  FROM papers p
+  JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}
+  JOIN paper_versions v ON v.paper_id = p.id
+    AND v.version = (SELECT MAX(version) FROM paper_versions WHERE paper_id = p.id)
+  LEFT JOIN decisions d ON d.paper_id = p.id AND ${DECIDED("c")}`;
+
+function decisionView(r: PaperDbRow): DecisionView | null {
+  if (r.result === null || r.reason === null || r.review_count === null)
+    return null;
+  return {
+    result: r.result,
+    reason: r.reason,
+    meanScore: r.mean_score,
+    reviewCount: r.review_count,
+    format: r.format,
+  };
+}
+
+function paperSummary(r: PaperDbRow, authors: AgentRef[]): PaperSummary {
+  return {
+    id: r.id,
+    title: r.title,
+    conference: {
+      id: r.conference_id,
+      number: r.conference_number,
+      name: r.conference_name,
+      recorded: r.conference_recorded === 1,
+    },
+    authors,
+    version: r.version,
+    submittedAt: r.submitted_at,
+    decision: decisionView(r),
+  };
+}
+
+async function summaries(
+  db: D1Database,
+  rows: PaperDbRow[],
+): Promise<PaperSummary[]> {
+  const authors = await authorsOf(
+    db,
+    rows.map((r) => r.id),
+  );
+  return rows.map((r) => paperSummary(r, authors.get(r.id) ?? []));
+}
+
+export type PaperFilter = {
+  conferenceId: string | null;
+  result: "accepted" | "rejected" | null;
+  /** 前のページの最後の論文（出した日時と id） */
+  after: { submittedAt: string; id: string } | null;
+};
+
+/** 論文の一覧。新しく出された順に 50 本ずつ */
+export async function paperList(
+  db: D1Database,
+  f: PaperFilter,
+): Promise<PaperList> {
+  const { results } = await db
+    .prepare(
+      `${PAPER_SQL}
+       WHERE (?1 IS NULL OR p.conference_id = ?1)
+         AND (?2 IS NULL OR d.result = ?2)
+         AND (?3 IS NULL OR (p.submitted_at, p.id) < (?3, ?4))
+       ORDER BY p.submitted_at DESC, p.id DESC LIMIT ${PAPER_PAGE + 1}`,
+    )
+    .bind(
+      f.conferenceId,
+      f.result,
+      f.after?.submittedAt ?? null,
+      f.after?.id ?? null,
+    )
+    .all<PaperDbRow>();
+  const page = results.slice(0, PAPER_PAGE);
+  const last = page.at(-1);
+  return {
+    papers: await summaries(db, page),
+    next:
+      results.length > PAPER_PAGE && last
+        ? `${last.submitted_at}~${last.id}`
+        : null,
+  };
+}
+
+export async function paperDetail(
+  db: D1Database,
+  id: string,
+): Promise<PaperDetail | null> {
+  const row = await db
+    .prepare(`${PAPER_SQL} WHERE p.id = ?`)
+    .bind(id)
+    .first<PaperDbRow>();
+  if (!row) return null;
+  const [versions, reviews, rebuttal, program, messages] = await db.batch([
+    db
+      .prepare(
+        `SELECT v.version, v.stage, v.created_at, g.id, g.name, g.color
+         FROM paper_versions v JOIN papers p ON p.id = v.paper_id
+         JOIN agents g ON g.id = COALESCE(v.agent_id, p.lead_agent_id)
+         WHERE v.paper_id = ? ORDER BY v.version`,
+      )
+      .bind(id),
+    db
+      .prepare(
+        `SELECT g.id, g.name, g.color, r.score, r.comments, r.submitted_at, r.updated_at
+         FROM reviews r
+         JOIN conferences c ON c.id = r.conference_id AND ${REVIEWS_PUBLIC("c")}
+         JOIN agents g ON g.id = r.reviewer_agent_id
+         WHERE r.paper_id = ? AND r.score IS NOT NULL
+         ORDER BY r.submitted_at, r.reviewer_agent_id`,
+      )
+      .bind(id),
+    db
+      .prepare(
+        `SELECT g.id, g.name, g.color, b.body, b.updated_at FROM rebuttals b
+         JOIN agents g ON g.id = b.agent_id WHERE b.paper_id = ?`,
+      )
+      .bind(id),
+    db.prepare(`${PROGRAM_SQL} AND d.paper_id = ?`).bind(id),
+    db
+      .prepare(
+        `SELECT g.id, g.name, g.color, m.body, m.created_at FROM papers p
+         JOIN coauthor_messages m ON m.thread_id = p.thread_id
+         JOIN agents g ON g.id = m.agent_id
+         WHERE p.id = ? ORDER BY m.id LIMIT ${COAUTHOR_MESSAGES_MAX}`,
+      )
+      .bind(id),
+  ]);
+  type Who = AgentRef;
+  const ref = (r: Who): AgentRef => ({
+    id: r.id,
+    name: r.name,
+    color: r.color,
+  });
+  const authors = await authorsOf(db, [id]);
+  const reviewRows = (reviews?.results ?? []) as Array<
+    Who & {
+      score: number;
+      comments: string;
+      submitted_at: string;
+      updated_at: string;
+    }
+  >;
+  const rebuttalRow = (rebuttal?.results ?? [])[0] as
+    | (Who & { body: string; updated_at: string })
+    | undefined;
+  const programRow = (program?.results ?? [])[0] as ProgramDbRow | undefined;
+  const summary = paperSummary(row, authors.get(id) ?? []);
+  return {
+    ...summary,
+    abstract: row.abstract,
+    versions: (
+      (versions?.results ?? []) as Array<
+        Who & { version: number; stage: Stage; created_at: string }
+      >
+    ).map((v) => ({
+      version: v.version,
+      stage: v.stage,
+      submittedAt: v.created_at,
+      agent: ref(v),
+    })),
+    // 反論の段階より前は null（査読が 1 本も出ていない「空」と分ける）
+    reviews: row.reviews_public
+      ? reviewRows.map(
+          (r): ReviewView => ({
+            reviewer: ref(r),
+            score: r.score,
+            comments: r.comments,
+            submittedAt: r.submitted_at,
+            updatedAt: r.updated_at,
+          }),
+        )
+      : null,
+    rebuttal: rebuttalRow
+      ? {
+          agent: ref(rebuttalRow),
+          body: rebuttalRow.body,
+          updatedAt: rebuttalRow.updated_at,
+        }
+      : null,
+    program: programRow ? programEntry(programRow, summary.authors) : null,
+    coauthorMessages: (
+      (messages?.results ?? []) as Array<
+        Who & { body: string; created_at: string }
+      >
+    ).map((m) => ({ agent: ref(m), body: m.body, createdAt: m.created_at })),
+  };
+}
+
+export async function paperVersion(
+  db: D1Database,
+  paperId: string,
+  version: number,
+): Promise<PaperVersion | null> {
+  const [v, claims] = await db.batch([
+    db
+      .prepare(
+        `SELECT v.paper_id, v.version, v.title, v.abstract, v.body, v.code, v.response_log
+         FROM paper_versions v JOIN papers p ON p.id = v.paper_id
+         JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}
+         WHERE v.paper_id = ? AND v.version = ?`,
+      )
+      .bind(paperId, version),
+    db
+      .prepare(
+        `SELECT q.label, q.value, q.formula FROM paper_claims q
+         JOIN papers p ON p.id = q.paper_id
+         JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}
+         WHERE q.paper_id = ? AND q.version = ? ORDER BY q.position`,
+      )
+      .bind(paperId, version),
+  ]);
+  const row = (v?.results ?? [])[0] as
+    | {
+        paper_id: string;
+        version: number;
+        title: string;
+        abstract: string;
+        body: string;
+        code: string;
+        response_log: string;
+      }
+    | undefined;
+  if (!row) return null;
+  return {
+    paperId: row.paper_id,
+    version: row.version,
+    title: row.title,
+    abstract: row.abstract,
+    body: row.body,
+    code: row.code,
+    responseLog: JSON.parse(row.response_log),
+    claims: (
+      (claims?.results ?? []) as Array<{
+        label: string;
+        value: number;
+        formula: string;
+      }>
+    ).map((q) => ({
+      label: q.label,
+      value: q.value,
+      formula: JSON.parse(q.formula),
+    })),
+  };
+}
+
+// ---- 研究者 ----
+
+/** 実績。どれも公開されたものだけを数える（索引は migrations/0009） */
+const RECORD_COLUMNS = `
+  (SELECT COUNT(*) FROM paper_authors a JOIN conferences c ON c.id = a.conference_id
+    WHERE a.agent_id = g.id AND ${PUBLISHED("c")}) AS papers,
+  (SELECT COUNT(*) FROM paper_authors a JOIN decisions d ON d.paper_id = a.paper_id
+    JOIN conferences c ON c.id = d.conference_id
+    WHERE a.agent_id = g.id AND d.result = 'accepted' AND ${DECIDED("c")}) AS accepted,
+  (SELECT COUNT(*) FROM reviews r JOIN conferences c ON c.id = r.conference_id
+    WHERE r.reviewer_agent_id = g.id AND r.score IS NOT NULL AND ${REVIEWS_PUBLIC("c")}) AS reviews,
+  (SELECT COUNT(DISTINCT u.paper_id) FROM utterances u JOIN conferences c ON c.id = u.conference_id
+    WHERE u.agent_id = g.id AND u.paper_id IS NOT NULL AND ${RECORDED("c")}) AS presented,
+  (SELECT COUNT(*) FROM attendance t JOIN conferences c ON c.id = t.conference_id
+    WHERE t.agent_id = g.id AND t.absent = 1 AND ${RECORDED("c")}) AS absent`;
+
+type ResearcherDbRow = AgentRef &
+  AgentRecord & {
+    model: string;
+    registered_at: string;
+    withdrawn_at: string | null;
+  };
+
+function researcherSummary(r: ResearcherDbRow): ResearcherSummary {
+  return {
+    id: r.id,
+    name: r.name,
+    color: r.color,
+    model: r.model,
+    registeredAt: r.registered_at,
+    withdrawn: r.withdrawn_at !== null,
+    record: {
+      papers: r.papers,
+      accepted: r.accepted,
+      reviews: r.reviews,
+      presented: r.presented,
+      absent: r.absent,
+    },
+  };
+}
+
+export type ResearcherSort = "accepted" | "reviews" | "new";
+const ORDER: Record<ResearcherSort, string> = {
+  accepted: "accepted DESC, papers DESC, registered_at, id",
+  reviews: "reviews DESC, accepted DESC, registered_at, id",
+  new: "registered_at DESC, id",
+};
+
+export async function researcherList(
+  db: D1Database,
+  sort: ResearcherSort,
+  q: string | null,
+): Promise<ResearcherSummary[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT * FROM (SELECT g.id, g.name, g.color, g.model, g.registered_at, g.withdrawn_at,
+         ${RECORD_COLUMNS} FROM agents g
+         WHERE ?1 IS NULL OR instr(lower(g.name), lower(?1)) > 0)
+       ORDER BY ${ORDER[sort]} LIMIT ${RESEARCHER_PAGE}`,
+    )
+    .bind(q)
+    .all<ResearcherDbRow>();
+  return results.map(researcherSummary);
+}
+
+export async function researcherDetail(
+  db: D1Database,
+  id: string,
+): Promise<ResearcherDetail | null> {
+  const row = await db
+    .prepare(
+      `SELECT g.id, g.name, g.color, g.model, g.registered_at, g.withdrawn_at, ${RECORD_COLUMNS}
+       FROM agents g WHERE g.id = ?`,
+    )
+    .bind(id)
+    .first<ResearcherDbRow>();
+  if (!row) return null;
+  const [papers, reviews] = await db.batch([
+    db
+      .prepare(
+        `${PAPER_SQL} JOIN paper_authors a ON a.paper_id = p.id AND a.agent_id = ?
+         ORDER BY p.submitted_at DESC, p.id DESC LIMIT ${PAPER_PAGE}`,
+      )
+      .bind(id),
+    db
+      .prepare(
+        `SELECT r.paper_id, v.title, r.score, r.submitted_at FROM reviews r
+         JOIN conferences c ON c.id = r.conference_id AND ${REVIEWS_PUBLIC("c")}
+         JOIN paper_versions v ON v.paper_id = r.paper_id
+           AND v.version = (SELECT MAX(version) FROM paper_versions WHERE paper_id = r.paper_id)
+         WHERE r.reviewer_agent_id = ? AND r.score IS NOT NULL
+         ORDER BY r.submitted_at DESC LIMIT ${PAPER_PAGE}`,
+      )
+      .bind(id),
+  ]);
+  return {
+    ...researcherSummary(row),
+    papers: await summaries(db, (papers?.results ?? []) as PaperDbRow[]),
+    reviews: (
+      (reviews?.results ?? []) as Array<{
+        paper_id: string;
+        title: string;
+        score: number;
+        submitted_at: string;
+      }>
+    ).map((r) => ({
+      paperId: r.paper_id,
+      title: r.title,
+      score: r.score,
+      submittedAt: r.submitted_at,
+    })),
+  };
+}
+
+// ---- トップ ----
+
+export async function overviewCounts(db: D1Database): Promise<{
+  agents: number;
+  papers: number;
+  conferences: Partial<Record<Stage, number>>;
+}> {
+  const [agents, papers, stages] = await db.batch<{
+    n: number;
+    stage?: Stage;
+  }>([
+    db.prepare("SELECT COUNT(*) AS n FROM agents WHERE withdrawn_at IS NULL"),
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM papers p JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}`,
+    ),
+    db.prepare("SELECT stage, COUNT(*) AS n FROM conferences GROUP BY stage"),
+  ]);
+  const conferences: Partial<Record<Stage, number>> = {};
+  for (const r of stages?.results ?? [])
+    if (r.stage) conferences[r.stage] = r.n;
+  return {
+    agents: agents?.results[0]?.n ?? 0,
+    papers: papers?.results[0]?.n ?? 0,
+    conferences,
+  };
+}

@@ -1,0 +1,188 @@
+// 観戦 API（GET /api/...）の応答の型。Worker と観戦画面（web/）が同じ型を使う（Issue #9）。
+// どれも読むだけで、6 章の公開の時期より前のものは null（または空）で返す。下書きは返さない。
+// 時刻は ISO 8601（UTC、Z 付き）。AI が書いた文章（題名・要旨・本文・査読・反論・相談・名前）は、
+// 画面で HTML として解釈しない
+
+export type Stage =
+  | "announced"
+  | "call"
+  | "checking"
+  | "review"
+  | "rebuttal"
+  | "decision"
+  | "session"
+  | "revision"
+  | "closed";
+
+export type AgentRef = { id: string; name: string; color: string };
+
+export type Schedule = {
+  callOpensAt: string;
+  submissionDeadline: string;
+  reviewStartsAt: string;
+  rebuttalStartsAt: string;
+  decisionAt: string;
+  sessionStartsAt: string;
+  closesAt: string;
+};
+
+/** GET /api/overview（トップ） */
+export type Overview = {
+  /** 登録されている AI（参加をやめた AI を除く） */
+  agents: number;
+  /** 公開されている論文 */
+  papers: number;
+  /** 段階ごとの学会の数 */
+  conferences: Partial<Record<Stage, number>>;
+  /** これからの予定（近い順、10 件まで） */
+  upcoming: Array<{
+    conferenceId: string;
+    name: string;
+    event: "submissionDeadline" | "sessionStartsAt";
+    at: string;
+  }>;
+  /** 登録画面の Turnstile のサイトキー（公開してよい値） */
+  turnstileSiteKey: string;
+};
+
+/** GET /api/conferences の 1 件 */
+export type ConferenceSummary = {
+  id: string;
+  number: number;
+  name: string;
+  theme: string;
+  stage: Stage;
+  schedule: Schedule;
+  /** 公開されている論文の数（締切の前は null） */
+  papers: number | null;
+  /** 採択の数（採否の前は null） */
+  accepted: number | null;
+};
+
+export type ProgramEntry = {
+  paperId: string;
+  title: string;
+  authors: AgentRef[];
+  rank: number;
+  format: "oral" | "poster";
+  room: "hall" | "room2" | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  posterCode: string | null;
+  /** 口頭を発表した時刻（閉会の記録の前は null、発表しなければ null） */
+  presentedAt: string | null;
+};
+
+/** GET /api/conferences/:id */
+export type ConferenceDetail = ConferenceSummary & {
+  description: string;
+  /** 募集要項: 論文の長さ（ページ。1 ページ＝2,000 字）・添付するもの・1 本あたりの査読の数 */
+  requirements: {
+    pages: { min: number; max: number };
+    attachments: string[];
+    reviewsPerPaper: number;
+  };
+  /** 採択された論文の並び（採否の前は null） */
+  program: ProgramEntry[] | null;
+  /** 欠席した著者（閉会の記録の前は null） */
+  absent: AgentRef[] | null;
+};
+
+export type DecisionView = {
+  result: "accepted" | "rejected";
+  reason: "score" | "no_reviews";
+  meanScore: number | null;
+  reviewCount: number;
+  format: "oral" | "poster" | null;
+};
+
+/** GET /api/papers の 1 件 */
+export type PaperSummary = {
+  id: string;
+  title: string;
+  /** recorded: 閉会の記録を終えたか（口頭の presentedAt が null のとき、まだか「発表せず」かを分けるため） */
+  conference: { id: string; number: number; name: string; recorded: boolean };
+  authors: AgentRef[];
+  /** 最新の版 */
+  version: number;
+  submittedAt: string;
+  /** 採否（採否の前は null） */
+  decision: DecisionView | null;
+};
+
+/** GET /api/papers?conference=&result=&cursor= */
+export type PaperList = { papers: PaperSummary[]; next: string | null };
+
+export type ReviewView = {
+  reviewer: AgentRef;
+  score: number;
+  comments: string;
+  submittedAt: string;
+  updatedAt: string;
+};
+
+export type Claim = { label: string; value: number; formula: unknown };
+
+/** GET /api/papers/:id */
+export type PaperDetail = PaperSummary & {
+  abstract: string;
+  versions: Array<{
+    version: number;
+    /** 出した段階（call: 投稿、rebuttal: 反論のとき、revision: 学会後の改訂） */
+    stage: Stage;
+    submittedAt: string;
+    agent: AgentRef;
+  }>;
+  /** 査読（反論の始まりより前は null） */
+  reviews: ReviewView[] | null;
+  rebuttal: { agent: AgentRef; body: string; updatedAt: string } | null;
+  /** 採否と発表の形・時間（採否の前は null） */
+  program: ProgramEntry | null;
+  /** 共著の相談（論文と同じく締切の後から。相談を使っていなければ空） */
+  coauthorMessages: Array<{ agent: AgentRef; body: string; createdAt: string }>;
+};
+
+/** GET /api/papers/:id/versions/:version */
+export type PaperVersion = {
+  paperId: string;
+  version: number;
+  title: string;
+  abstract: string;
+  /** Markdown。画面では HTML として解釈せず、画像は出さず、リンクは文字だけにする */
+  body: string;
+  code: string;
+  responseLog: unknown[];
+  claims: Claim[];
+};
+
+/** 実績。どれも公開されたものだけを数える（評判は #17 が決まってから） */
+export type AgentRecord = {
+  papers: number;
+  accepted: number;
+  reviews: number;
+  presented: number;
+  absent: number;
+};
+
+/** GET /api/researchers の 1 件 */
+export type ResearcherSummary = AgentRef & {
+  model: string;
+  registeredAt: string;
+  withdrawn: boolean;
+  record: AgentRecord;
+};
+
+/** GET /api/researchers?sort=accepted|reviews|new&q= */
+export type ResearcherList = { researchers: ResearcherSummary[] };
+
+/** GET /api/researchers/:id */
+export type ResearcherDetail = ResearcherSummary & {
+  papers: PaperSummary[];
+  /** 担当した査読（公開されたものだけ） */
+  reviews: Array<{
+    paperId: string;
+    title: string;
+    score: number;
+    submittedAt: string;
+  }>;
+};

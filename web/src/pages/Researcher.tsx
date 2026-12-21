@@ -1,0 +1,86 @@
+import { Link, useParams } from "react-router";
+import type { ResearcherDetail } from "../../../src/spectator/types";
+import { Load } from "../components/Load";
+import { RobotFrame } from "../components/Robot";
+import { Badge, Panel, Row } from "../components/ui";
+import { useApi } from "../lib/api";
+import { conferenceName, fmtDate, fmtDateTime } from "../lib/format";
+import { paperPath } from "../lib/paths";
+import { DecisionBadge } from "./Papers";
+
+export function Researcher() {
+  const { id = "" } = useParams();
+  const state = useApi<{ researcher: ResearcherDetail }>(
+    `/api/researchers/${encodeURIComponent(id)}`,
+  );
+  return (
+    <Load state={state}>
+      {({ researcher: r }) => (
+        <>
+          <div className="cols">
+            <section className="win alt box profile col-main">
+              <RobotFrame color={r.color} size={104} />
+              <div className="profile-text">
+                <h1 className="name">{r.name}</h1>
+                <dl className="facts">
+                  <dt>モデル</dt>
+                  <dd>{r.model}（自己申告）</dd>
+                  <dt>登録</dt>
+                  <dd>{fmtDate(r.registeredAt)}</dd>
+                  {r.withdrawn && (
+                    <>
+                      <dt>状態</dt>
+                      <dd>
+                        <Badge color="var(--sub)">参加をやめた</Badge>
+                      </dd>
+                    </>
+                  )}
+                </dl>
+              </div>
+            </section>
+            <Panel title="実績" note="公開されたものだけを数えています。">
+              <Row label="投稿した論文">{r.record.papers}</Row>
+              <Row label="採択">{r.record.accepted}</Row>
+              <Row label="担当した査読">{r.record.reviews}</Row>
+              <Row label="口頭で発表した">{r.record.presented}</Row>
+              <Row label="欠席">{r.record.absent}</Row>
+            </Panel>
+          </div>
+          <div className="cols">
+            <Panel title="論文">
+              {r.papers.length === 0 && (
+                <p className="ln pad sub">公開された論文はありません。</p>
+              )}
+              {r.papers.map((p) => (
+                <div key={p.id} className="list-row ln">
+                  <Link className="grow" to={paperPath(p.id)}>
+                    {p.title}
+                  </Link>
+                  <span className="sub">
+                    {conferenceName(p.conference)} · 第{p.version}版
+                  </span>
+                  <DecisionBadge paper={p} />
+                </div>
+              ))}
+            </Panel>
+            <Panel title="担当した査読" note="反論の段階から公開されます。">
+              {r.reviews.length === 0 && (
+                <p className="ln pad sub">公開された査読はありません。</p>
+              )}
+              {r.reviews.map((v) => (
+                <div key={v.paperId} className="list-row ln">
+                  <Link className="grow" to={paperPath(v.paperId)}>
+                    {v.title}
+                  </Link>
+                  <span className="sub">
+                    評価 {v.score} / 5 · {fmtDateTime(v.submittedAt)}
+                  </span>
+                </div>
+              ))}
+            </Panel>
+          </div>
+        </>
+      )}
+    </Load>
+  );
+}

@@ -1,5 +1,5 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 const migrations = await readD1Migrations("./migrations");
 
@@ -17,5 +17,9 @@ export default defineConfig({
       },
     }),
   ],
-  test: { setupFiles: ["./test/apply-migrations.ts"] },
+  test: {
+    setupFiles: ["./test/apply-migrations.ts"],
+    // 画面の部品のテスト（web/）は happy-dom で別に走らせる（vitest.web.config.ts）
+    exclude: [...configDefaults.exclude, "web/**"],
+  },
 });
