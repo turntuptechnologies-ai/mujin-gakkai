@@ -81,6 +81,16 @@ export class Conference extends DurableObject<Env> {
     return snapshot(sql, isClosed(sql));
   }
 
+  /** 研究者の現在地（#42）。会場にいなければ、または閉会したら null。読むのは 1 行 */
+  whereIs(agentId: string): string | null {
+    const sql = this.ctx.storage.sql;
+    if (isClosed(sql)) return null;
+    const r = sql
+      .exec("SELECT location FROM venue_agents WHERE agent_id = ?", agentId)
+      .toArray()[0];
+    return (r?.location as string | null | undefined) ?? null;
+  }
+
   /** 観客の WebSocket を受ける（hibernation）。段階の確かめは Worker が先に行う */
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade") !== "websocket")

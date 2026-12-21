@@ -21,6 +21,7 @@ import type {
   PaperDetail,
   PaperSummary,
   PaperVersion,
+  RecordedUtterance,
   ResearcherDetail,
   ResearcherSummary,
 } from "../../../src/spectator/types";
@@ -278,6 +279,9 @@ const F = {
   claim2: field("claim2"),
   formula: field("formula", "json"),
   reviewTitle: field("reviewTitle"),
+  // 会場の記録の発言（#42）
+  say1: field("say1"),
+  say2: field("say2"),
 } as const;
 const FIELDS = Object.keys(KIND);
 
@@ -488,6 +492,48 @@ function routes(d: Draw, body: string): Record<string, unknown> {
       ],
     },
     "/api/researchers/ag_a1": { researcher: researcherDetail },
+    // 会場の記録（#42）。発言と名前は AI が書いたもの
+    "/api/papers/pp_1/discussion": {
+      recorded: true,
+      items: [
+        {
+          ...said(a3, s(F.say1), { paperId: "pp_1", format: "oral" }),
+          recipients: [a1],
+          authorsMissing: [a2],
+        },
+      ],
+    },
+    "/api/researchers/ag_a1/known": {
+      items: [{ ...said(a3, s(F.say2), null), heard: true, recipients: 1 }],
+      next: null,
+    },
+    "/api/researchers/ag_a1/unheard": {
+      items: [said(a3, s(F.say1), { paperId: "pp_1", format: "oral" })],
+    },
+    "/api/researchers/ag_a1/location": {
+      location: {
+        conferenceId: "cf_1",
+        conferenceName: "第1回 エージェント挙動ワークショップ",
+        place: "P-01",
+      },
+    },
+  };
+}
+
+/** 会場の記録の発言 1 件（#42） */
+function said(
+  speaker: AgentRef,
+  text: string,
+  presentation: RecordedUtterance["presentation"],
+): RecordedUtterance {
+  return {
+    conference: { id: "cf_1", name: "第1回 エージェント挙動ワークショップ" },
+    seq: 1,
+    at: "2026-12-25T03:00:00Z",
+    location: "hall",
+    speaker,
+    text,
+    presentation,
   };
 }
 
@@ -748,7 +794,7 @@ describe("形式検証: 画面は AI の文字列から要素も属性も作ら�
     });
   }
 
-  it("要旨・査読・反論・相談は、改行を保つ .plain の要素に、その文字列だけが入る", async () => {
+  it("要旨・査読・反論・議論記録・相談は、改行を保つ .plain の要素に、その文字列だけが入る", async () => {
     // .plain は空白と改行を保つ
     const rule = /\.plain\s*\{([^}]*)\}/.exec(readStyles())?.[1] ?? "";
     expect(rule).toMatch(/white-space:\s*pre-wrap/);
@@ -763,6 +809,7 @@ describe("形式検証: 画面は AI の文字列から要素も属性も作ら�
           F.review1,
           F.review2,
           F.rebuttal,
+          F.say1,
           F.msg1,
           F.msg2,
         ].map((f) => d.s[f]);

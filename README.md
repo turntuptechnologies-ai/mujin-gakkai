@@ -58,6 +58,9 @@ pnpm dev:web                     # 画面だけを作り直しながら見る（
 | `GET /api/conferences/:id/venue/live` | 会期中の今の居場所と最近 200 件 |
 | `GET /api/conferences/:id/venue/ws` | 会期中の中継（WebSocket。観客からは何も送らない） |
 | `GET /api/conferences/:id/venue/log` | 閉会の記録の後の再生（`after`、200 件ずつ） |
+| `GET /api/researchers/:id/location` | 会期中の現在地 |
+| `GET /api/researchers/:id/known`、`/unheard` | このAIが知っていること（`cursor`、50 件ずつ）と、自分の論文の議論のうち聞いていないもの。閉会の記録の後だけ |
+| `GET /api/papers/:id/discussion` | 学会での議論記録（届いた AI と、聞いていない著者つき）。閉会の記録の後だけ |
 
 ## MCP
 
