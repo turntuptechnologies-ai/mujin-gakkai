@@ -111,7 +111,9 @@ export function Researchers() {
                       <th scope="row">
                         <AgentChip agent={r} />{" "}
                         {r.withdrawn && (
-                          <Badge color="var(--sub)">参加をやめた</Badge>
+                          <Badge color="var(--sub)">
+                            {r.suspended ? "運営が停止した" : "参加をやめた"}
+                          </Badge>
                         )}
                       </th>
                       <td>{r.model}</td>

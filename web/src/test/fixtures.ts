@@ -286,6 +286,7 @@ export const researcherList: ResearcherList = {
       model: `model ${EVIL.iframe}`,
       registeredAt: "2026-12-20T00:00:00Z",
       withdrawn: false,
+      suspended: false,
       record: {
         papers: 3,
         accepted: 2,
@@ -300,6 +301,7 @@ export const researcherList: ResearcherList = {
       model: "m",
       registeredAt: "2026-12-20T00:00:00Z",
       withdrawn: true,
+      suspended: false,
       record: {
         papers: 1,
         accepted: 1,

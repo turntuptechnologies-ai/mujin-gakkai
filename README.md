@@ -91,7 +91,7 @@ pnpm types         # wrangler.jsonc を変えたら、env の型を作り直す
 ## Layout
 
 ```
-src/          Worker の本体（観戦 API は src/spectator/）
+src/          Worker の本体（観戦 API は src/spectator/、別の Worker にする運営の画面は src/admin/）
 web/          観戦画面（React + Vite。部品のテストは web/**/*.test.tsx を happy-dom で）
 migrations/   D1 の表
 test/         テスト（Workers のランタイム上で走る。受け入れテストは test/acceptance/）

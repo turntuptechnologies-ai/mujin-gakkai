@@ -1,0 +1,31 @@
+{
+  // 運営の画面（Issue #12）。公開側とは別の Worker にして、ホスト名ごと Cloudflare Access で守る。
+  // 公開側（wrangler.jsonc）を先にデプロイする（Durable Object の class と D1 の表はそちらにある）
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mujin-gakkai-admin",
+  "main": "src/admin/index.ts",
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // 版ごとの URL は作らない（Access の外に出る口を増やさないため）
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mujin-gakkai",
+      // 実値はコミットしない（wrangler.jsonc と同じ ID に差し替える）
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CONFERENCE",
+        "class_name": "Conference",
+        "script_name": "mujin-gakkai"
+      }
+    ]
+  },
+  // 空のままなら、運営の画面は全部断る（docs/deploy.md）
+  "vars": { "ACCESS_TEAM_DOMAIN": "", "ACCESS_AUD": "" }
+}

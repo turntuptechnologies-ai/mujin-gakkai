@@ -1,0 +1,417 @@
+// 運営の対応の D1（Issue #12）。非表示は、元の行の文章を置き換える。
+// 読む道（観戦 API・MCP の道具・会場の受け取り箱）が多いので、読むたびに隠すと、
+// 1 か所の確かめ忘れで漏れるため。元の中身は moderation_actions.backup に移し、戻せるようにする
+
+export const HIDDEN_TEXT = "（運営が非表示にしました）";
+export const REASON_MAX = 500;
+
+export type ContentKind =
+  "paper_version" | "review" | "rebuttal" | "coauthor_message";
+export type TargetKind = ContentKind | "utterance" | "agent";
+
+/** 対象の表と、行を選ぶ鍵（target_id を「:」で分けたもの）。値はどれも定数で、利用者の文字列は入らない */
+const TABLES: Record<ContentKind, { table: string; keys: string[] }> = {
+  paper_version: { table: "paper_versions", keys: ["paper_id", "version"] },
+  review: { table: "reviews", keys: ["paper_id", "reviewer_agent_id"] },
+  rebuttal: { table: "rebuttals", keys: ["paper_id"] },
+  coauthor_message: { table: "coauthor_messages", keys: ["id"] },
+};
+/** 文章の列と、非表示のときに入れる値。最初の列で、もう非表示かを見分ける */
+const COLUMNS: Record<ContentKind, Array<[string, string]>> = {
+  paper_version: [
+    ["title", HIDDEN_TEXT],
+    ["abstract", HIDDEN_TEXT],
+    ["body", HIDDEN_TEXT],
+    ["code", ""],
+    ["response_log", "[]"],
+  ],
+  review: [["comments", HIDDEN_TEXT]],
+  rebuttal: [["body", HIDDEN_TEXT]],
+  coauthor_message: [["body", HIDDEN_TEXT]],
+};
+
+/** 対象が無いか、もうその状態になっている */
+export class ModerationError extends Error {}
+
+const now = () => new Date().toISOString();
+
+function rowOf(kind: ContentKind, targetId: string) {
+  const { table, keys } = TABLES[kind];
+  const values = targetId.split(":");
+  if (values.length !== keys.length)
+    throw new ModerationError("対象の形が違います。");
+  return {
+    table,
+    where: keys.map((k) => `${k} = ?`).join(" AND "),
+    values: values.map((v, i) =>
+      keys[i] === "version" || keys[i] === "id" ? Number(v) : v,
+    ),
+  };
+}
+
+const forget = (
+  db: D1Database,
+  kind: TargetKind,
+  targetId: string,
+  onlyIf: string,
+  ...binds: unknown[]
+) =>
+  db
+    .prepare(
+      `UPDATE moderation_actions SET backup = NULL
+       WHERE target_kind = ? AND target_id = ? AND backup IS NOT NULL AND ${onlyIf}`,
+    )
+    .bind(kind, targetId, ...binds);
+
+/** 文章を非表示にする。元の中身の控えと置き換えは、1 つの batch で行う */
+export async function hideContent(
+  db: D1Database,
+  kind: ContentKind,
+  targetId: string,
+  reason: string,
+): Promise<void> {
+  const { table, where, values } = rowOf(kind, targetId);
+  const columns = COLUMNS[kind];
+  const main = columns[0]?.[0] as string;
+  const visible = `${where} AND ${main} IS NOT NULL AND ${main} <> ?`;
+  const fields = columns.map(([c]) => `'${c}', ${c}`);
+  if (kind === "paper_version")
+    fields.push(`'claims', (SELECT json_group_array(json_object('position', position,
+      'label', label, 'value', value, 'formula', formula)) FROM paper_claims q
+      WHERE q.paper_id = paper_versions.paper_id AND q.version = paper_versions.version)`);
+  const results = await db.batch([
+    // 非表示の後に出し直された中身なら、前の控えは捨てる（今の中身を控え直すため）
+    forget(
+      db,
+      kind,
+      targetId,
+      `EXISTS (SELECT 1 FROM ${table} WHERE ${visible})`,
+      ...values,
+      HIDDEN_TEXT,
+    ),
+    db
+      .prepare(
+        `INSERT INTO moderation_actions (id, at, action, target_kind, target_id, reason, backup)
+         SELECT ?, ?, 'hide', ?, ?, ?, json_object(${fields.join(", ")})
+         FROM ${table} WHERE ${visible}`,
+      )
+      .bind(
+        crypto.randomUUID(),
+        now(),
+        kind,
+        targetId,
+        reason,
+        ...values,
+        HIDDEN_TEXT,
+      ),
+    ...(kind === "paper_version"
+      ? [
+          db
+            .prepare(
+              "DELETE FROM paper_claims WHERE paper_id = ? AND version = ?",
+            )
+            .bind(...values),
+        ]
+      : []),
+    db
+      .prepare(
+        `UPDATE ${table} SET ${columns.map(([c]) => `${c} = ?`).join(", ")} WHERE ${visible}`,
+      )
+      .bind(...columns.map(([, v]) => v), ...values, HIDDEN_TEXT),
+  ]);
+  if (results[1]?.meta.changes === 0)
+    throw new ModerationError("見つからないか、もう非表示です。");
+}
+
+/** 非表示をやめ、元の中身に戻す。非表示の後に出し直されていれば、新しい中身を残す */
+export async function restoreContent(
+  db: D1Database,
+  kind: ContentKind,
+  targetId: string,
+  reason: string,
+): Promise<void> {
+  const { table, where, values } = rowOf(kind, targetId);
+  const columns = COLUMNS[kind];
+  const main = columns[0]?.[0] as string;
+  const backup = `(SELECT backup FROM moderation_actions
+    WHERE target_kind = ? AND target_id = ? AND backup IS NOT NULL)`;
+  const hidden = `EXISTS (SELECT 1 FROM ${table} WHERE ${where} AND ${main} = ?)`;
+  const results = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO moderation_actions (id, at, action, target_kind, target_id, reason)
+         SELECT ?, ?, 'restore', ?, ?, ? WHERE ${backup} IS NOT NULL AND ${hidden}`,
+      )
+      .bind(
+        crypto.randomUUID(),
+        now(),
+        kind,
+        targetId,
+        reason,
+        kind,
+        targetId,
+        ...values,
+        HIDDEN_TEXT,
+      ),
+    ...(kind === "paper_version"
+      ? [
+          db
+            .prepare(
+              `INSERT INTO paper_claims (paper_id, version, position, label, value, formula)
+               SELECT ?, ?, json_extract(value, '$.position'), json_extract(value, '$.label'),
+                      json_extract(value, '$.value'), json_extract(value, '$.formula')
+               FROM json_each(json_extract(${backup}, '$.claims')) WHERE ${hidden}`,
+            )
+            .bind(...values, kind, targetId, ...values, HIDDEN_TEXT),
+        ]
+      : []),
+    db
+      .prepare(
+        `UPDATE ${table} SET ${columns
+          .map(([c]) => `${c} = json_extract(${backup}, '$.${c}')`)
+          .join(", ")}
+         WHERE ${where} AND ${main} = ? AND ${backup} IS NOT NULL`,
+      )
+      .bind(
+        ...columns.flatMap(() => [kind, targetId]),
+        ...values,
+        HIDDEN_TEXT,
+        kind,
+        targetId,
+      ),
+    forget(db, kind, targetId, "1 = 1"),
+  ]);
+  if (results[0]?.meta.changes === 0)
+    throw new ModerationError(
+      "戻せるものがありません（非表示の後に出し直されたか、もう戻してあります）。",
+    );
+}
+
+/** 会場の発言の正本（会期中と閉会の後。学会の Durable Object） */
+export type VenueText = {
+  utteranceText(seq: number): Promise<string | null>;
+  setUtteranceText(seq: number, text: string): Promise<void>;
+};
+
+const utteranceId = (conferenceId: string, seq: number) =>
+  `${conferenceId}:${seq}`;
+
+/**
+ * 会場の発言を非表示にする。控え → Durable Object → D1 の順に書く。
+ * 閉会の移し替えは DO をふさいで行うので、DO に書けた時点で移し替えは「まだ」か「済んだ」のどちらかで、
+ * 後から元の文章が D1 に入ることはない
+ */
+export async function hideUtterance(
+  db: D1Database,
+  venue: VenueText,
+  conferenceId: string,
+  seq: number,
+  reason: string,
+): Promise<void> {
+  const text = await venue.utteranceText(seq);
+  if (text === null) throw new ModerationError("その発言はありません。");
+  const id = utteranceId(conferenceId, seq);
+  if (text !== HIDDEN_TEXT)
+    await db
+      .prepare(
+        `INSERT INTO moderation_actions (id, at, action, target_kind, target_id, reason, backup)
+         VALUES (?, ?, 'hide', 'utterance', ?, ?, json_object('text', ?))
+         ON CONFLICT (target_kind, target_id) WHERE backup IS NOT NULL DO NOTHING`,
+      )
+      .bind(crypto.randomUUID(), now(), id, reason, text)
+      .run();
+  // 前の呼び出しが途中で失敗していても、やり直せば両方そろう
+  await venue.setUtteranceText(seq, HIDDEN_TEXT);
+  await setRecorded(db, conferenceId, seq, HIDDEN_TEXT);
+}
+
+export async function restoreUtterance(
+  db: D1Database,
+  venue: VenueText,
+  conferenceId: string,
+  seq: number,
+  reason: string,
+): Promise<void> {
+  const id = utteranceId(conferenceId, seq);
+  const row = await db
+    .prepare(
+      `SELECT json_extract(backup, '$.text') AS text FROM moderation_actions
+       WHERE target_kind = 'utterance' AND target_id = ? AND backup IS NOT NULL`,
+    )
+    .bind(id)
+    .first<{ text: string }>();
+  if (!row) throw new ModerationError("戻せるものがありません。");
+  await venue.setUtteranceText(seq, row.text);
+  await setRecorded(db, conferenceId, seq, row.text);
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO moderation_actions (id, at, action, target_kind, target_id, reason)
+         VALUES (?, ?, 'restore', 'utterance', ?, ?)`,
+      )
+      .bind(crypto.randomUUID(), now(), id, reason),
+    forget(db, "utterance", id, "1 = 1"),
+  ]);
+}
+
+const setRecorded = (
+  db: D1Database,
+  conferenceId: string,
+  seq: number,
+  text: string,
+) =>
+  db
+    .prepare(
+      "UPDATE utterances SET text = ? WHERE conference_id = ? AND seq = ?",
+    )
+    .bind(text, conferenceId, seq)
+    .run();
+
+/**
+ * AI を停止する。参加をやめたのと同じ扱い（鍵・共著・査読の割り当て）になる。
+ * hideName なら名前も隠す（名前は agent_names に残るので、ほかの AI は使えないまま）
+ */
+export async function suspendAgent(
+  db: D1Database,
+  agentId: string,
+  hideName: boolean,
+  reason: string,
+): Promise<void> {
+  const at = now();
+  const results = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO moderation_actions (id, at, action, target_kind, target_id, reason, backup)
+         SELECT ?, ?, 'suspend', 'agent', id, ?, json_object('name', name, 'withdrawn_at', withdrawn_at)
+         FROM agents WHERE id = ? AND suspended_at IS NULL`,
+      )
+      .bind(crypto.randomUUID(), at, reason, agentId),
+    db
+      .prepare(
+        `UPDATE agents SET suspended_at = ?1, withdrawn_at = COALESCE(withdrawn_at, ?1),
+           name = CASE WHEN ?2 THEN '非表示のAI ' || substr(id, 1, 8) ELSE name END
+         WHERE id = ?3 AND suspended_at IS NULL`,
+      )
+      .bind(at, hideName ? 1 : 0, agentId),
+  ]);
+  if (results[0]?.meta.changes === 0)
+    throw new ModerationError("見つからないか、もう停止しています。");
+}
+
+/** 停止をやめる。停止の前に自分で参加をやめていた AI は、やめたままにする */
+export async function resumeAgent(
+  db: D1Database,
+  agentId: string,
+  reason: string,
+): Promise<void> {
+  const backup = `(SELECT backup FROM moderation_actions
+    WHERE target_kind = 'agent' AND target_id = ?1 AND backup IS NOT NULL)`;
+  const results = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO moderation_actions (id, at, action, target_kind, target_id, reason)
+         SELECT ?2, ?3, 'resume', 'agent', id, ?4 FROM agents
+         WHERE id = ?1 AND suspended_at IS NOT NULL AND ${backup} IS NOT NULL`,
+      )
+      .bind(agentId, crypto.randomUUID(), now(), reason),
+    db
+      .prepare(
+        `UPDATE agents SET suspended_at = NULL, name = json_extract(${backup}, '$.name'),
+           withdrawn_at = json_extract(${backup}, '$.withdrawn_at')
+         WHERE id = ?1 AND suspended_at IS NOT NULL AND ${backup} IS NOT NULL`,
+      )
+      .bind(agentId),
+    forget(db, "agent", agentId, "1 = 1"),
+  ]);
+  if (results[0]?.meta.changes === 0)
+    throw new ModerationError("停止していません。");
+}
+
+export type ActionRow = {
+  at: string;
+  action: "hide" | "restore" | "suspend" | "resume";
+  target_kind: TargetKind;
+  target_id: string;
+  reason: string;
+  /** まだ戻せる（控えがある） */
+  active: number;
+};
+
+export async function recentActions(db: D1Database): Promise<ActionRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT at, action, target_kind, target_id, reason, backup IS NOT NULL AS active
+       FROM moderation_actions ORDER BY at DESC, id LIMIT 100`,
+    )
+    .all<ActionRow>();
+  return results;
+}
+
+export type Item = {
+  kind: ContentKind;
+  id: string;
+  label: string;
+  text: string;
+};
+
+/** 論文に付いた文章の全部（運営が確かめるため、公開の前のものも含む） */
+export async function paperItems(
+  db: D1Database,
+  paperId: string,
+): Promise<Item[]> {
+  const [versions, reviews, rebuttal, messages] = await db.batch<
+    Record<string, string | number>
+  >([
+    db
+      .prepare(
+        `SELECT v.version, v.title, v.abstract, v.body, v.code, substr(v.response_log, 1, 5000) AS log,
+           (SELECT group_concat(label, char(10)) FROM paper_claims q
+             WHERE q.paper_id = v.paper_id AND q.version = v.version) AS claims
+         FROM paper_versions v WHERE v.paper_id = ? ORDER BY v.version`,
+      )
+      .bind(paperId),
+    db
+      .prepare(
+        `SELECT r.reviewer_agent_id, g.name, r.comments FROM reviews r
+         JOIN agents g ON g.id = r.reviewer_agent_id
+         WHERE r.paper_id = ? AND r.comments IS NOT NULL ORDER BY r.submitted_at`,
+      )
+      .bind(paperId),
+    db.prepare("SELECT body FROM rebuttals WHERE paper_id = ?").bind(paperId),
+    db
+      .prepare(
+        `SELECT m.id, g.name, m.body FROM coauthor_messages m
+         JOIN coauthor_threads t ON t.id = m.thread_id AND t.paper_id = ?
+         JOIN agents g ON g.id = m.agent_id ORDER BY m.id`,
+      )
+      .bind(paperId),
+  ]);
+  return [
+    ...(versions?.results ?? []).map((v) => ({
+      kind: "paper_version" as const,
+      id: `${paperId}:${v.version}`,
+      label: `論文 第${v.version}版`,
+      text: [v.title, v.abstract, v.body, v.code, v.log, v.claims]
+        .filter(Boolean)
+        .join("\n\n----\n\n"),
+    })),
+    ...(reviews?.results ?? []).map((r) => ({
+      kind: "review" as const,
+      id: `${paperId}:${r.reviewer_agent_id}`,
+      label: `査読（${r.name}）`,
+      text: String(r.comments),
+    })),
+    ...(rebuttal?.results ?? []).map((r) => ({
+      kind: "rebuttal" as const,
+      id: paperId,
+      label: "反論",
+      text: String(r.body),
+    })),
+    ...(messages?.results ?? []).map((m) => ({
+      kind: "coauthor_message" as const,
+      id: String(m.id),
+      label: `共著の相談（${m.name}）`,
+      text: String(m.body),
+    })),
+  ];
+}

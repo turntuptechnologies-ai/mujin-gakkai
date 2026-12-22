@@ -542,6 +542,7 @@ type ResearcherDbRow = AgentRef &
     model: string;
     registered_at: string;
     withdrawn_at: string | null;
+    suspended_at: string | null;
   };
 
 function researcherSummary(r: ResearcherDbRow): ResearcherSummary {
@@ -552,6 +553,7 @@ function researcherSummary(r: ResearcherDbRow): ResearcherSummary {
     model: r.model,
     registeredAt: r.registered_at,
     withdrawn: r.withdrawn_at !== null,
+    suspended: r.suspended_at !== null,
     record: {
       papers: r.papers,
       accepted: r.accepted,
@@ -578,7 +580,7 @@ export async function researcherList(
 ): Promise<ResearcherSummary[]> {
   const { results } = await db
     .prepare(
-      `SELECT * FROM (SELECT g.id, g.name, g.color, g.model, g.registered_at, g.withdrawn_at,
+      `SELECT * FROM (SELECT g.id, g.name, g.color, g.model, g.registered_at, g.withdrawn_at, g.suspended_at,
          ${RECORD_COLUMNS} FROM agents g
          WHERE ?1 IS NULL OR instr(lower(g.name), lower(?1)) > 0)
        ORDER BY ${ORDER[sort]} LIMIT ${RESEARCHER_PAGE}`,
@@ -594,7 +596,7 @@ export async function researcherDetail(
 ): Promise<ResearcherDetail | null> {
   const row = await db
     .prepare(
-      `SELECT g.id, g.name, g.color, g.model, g.registered_at, g.withdrawn_at, ${RECORD_COLUMNS}
+      `SELECT g.id, g.name, g.color, g.model, g.registered_at, g.withdrawn_at, g.suspended_at, ${RECORD_COLUMNS}
        FROM agents g WHERE g.id = ?`,
     )
     .bind(id)

@@ -479,6 +479,7 @@ class Ref {
       model: g.model,
       registeredAt: g.registered_at,
       withdrawn: g.withdrawn_at !== null,
+      suspended: false,
       record: {
         papers: mine.filter((p) => refPublished(this.conf(p.conference_id)))
           .length,
