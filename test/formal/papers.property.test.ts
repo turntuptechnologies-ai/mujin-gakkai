@@ -825,7 +825,7 @@ const p2Stats = {
   sequentialRevokeRemoved: 0, // 1 件ずつの取り消しで、論文の著者から実際に外れた
   withdrawnCoauthorRejected: 0, // 参加をやめた AI を共著者に挙げて、モデルどおり断られた
   limitRejected: 0, // 出した回数の上限で断られた
-  threadTaken: 0, // 相談がもう別の論文に使われていて断られた
+  threadTaken: 0, // 相談がもう別の論文に使われていて断られた（#52 から、起きるのは同じ筆頭の同時の投稿だけ。別の筆頭は、相談を始めた AI でないので先に断られる）
   bumps: 0,
   concurrentRounds: 0,
   concurrentSubs: 0,
@@ -866,6 +866,8 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
               id: string;
               conf: number;
               members: Set<number>;
+              /** 相談を始めた AI（相談を使って投稿できるのは、この AI だけ。#52） */
+              creator: number;
             };
             const threads: T[] = [];
             const consent = new Set<string>(); // "相談:AI"
@@ -893,6 +895,7 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
                 id,
                 conf: spec.conf,
                 members: new Set([spec.creator, ...spec.members]),
+                creator: spec.creator,
               });
               p2Stats.threads += 1;
             }
@@ -931,6 +934,8 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
               if (thread) {
                 if (!thread.members.has(lead) || thread.conf !== conf)
                   return null;
+                // 相談を使って投稿できるのは、相談を始めた AI だけ（#52）
+                if (thread.creator !== lead) return null;
                 const tp =
                   s.threads.find((t) => t.id === thread.id)?.paper_id ?? null;
                 if (tp !== null && tp !== existing) return null;
@@ -1105,9 +1110,12 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
                   sub.again && againLead !== null
                     ? againLead
                     : sub.leadFromThread && thread && thread !== "random"
-                      ? ([...thread.members].sort()[
-                          sub.lead % thread.members.size
-                        ] as number)
+                      ? // 多くは相談を始めた AI（受理される）。ときどき、ほかの参加者（断られる）
+                        sub.lead % 4 === 0
+                        ? ([...thread.members].sort()[
+                            sub.lead % thread.members.size
+                          ] as number)
+                        : thread.creator
                       : sub.lead,
                 );
                 let conf =

@@ -335,6 +335,25 @@ export async function threadMessages(
   };
 }
 
+/** 保存してある下書き（本人のものだけ）。無ければ null */
+export async function findDraft(
+  db: D1Database,
+  agentId: string,
+  conferenceId: string,
+): Promise<{
+  title: string;
+  abstract: string;
+  body: string;
+  updated_at: string;
+} | null> {
+  return db
+    .prepare(
+      "SELECT title, abstract, body, updated_at FROM drafts WHERE agent_id = ? AND conference_id = ?",
+    )
+    .bind(agentId, conferenceId)
+    .first();
+}
+
 // ---- 投稿 ----
 
 /** この AI が筆頭で出した論文（あれば）と、出した回数 */
