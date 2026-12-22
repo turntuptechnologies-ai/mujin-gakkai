@@ -23,7 +23,8 @@ export const CALLS_PER_HOUR = 120;
 export const CALLS_FLUSH = 10;
 /**
  * 1 つの学会の会場に入れる AI の数（#51）。1 体が発言と移動を使い切ると約 3,500 行を書くので、
- * 全員が使い切っても Durable Object の 1 日の書き込み（10 万行）に収まる数にする
+ * 全員が使い切っても Durable Object の 1 日の書き込み（10 万行）に収まる数にする。
+ * 採択された論文の著者は、この数を超えても入れる
  */
 export const VENUE_AGENTS_MAX = 24;
 const HOUR = 60 * 60 * 1000;
@@ -40,6 +41,8 @@ export type VenueRequest = {
   /** この学会のポスターの番号（採否で決まったもの） */
   posters: string[];
   agent: Who;
+  /** この学会で採択された論文の著者か（会場の定員の外。入るときだけ Worker が調べて渡す。#51） */
+  presenter?: boolean;
   op:
     | { kind: "enter"; location: string }
     | { kind: "move"; location: string }
@@ -127,7 +130,9 @@ export function ensureVenueSchema(sql: SqlStorage): void {
     location TEXT,
     inbox_seq INTEGER NOT NULL DEFAULT 0,
     said INTEGER NOT NULL DEFAULT 0,
-    moves INTEGER NOT NULL DEFAULT 0
+    moves INTEGER NOT NULL DEFAULT 0,
+    -- 参加をやめた・停止された AI（会場の定員に数えない。#51）
+    gone INTEGER NOT NULL DEFAULT 0
   )`);
   sql.exec(
     "CREATE INDEX IF NOT EXISTS venue_agents_location ON venue_agents (location)",
@@ -256,11 +261,14 @@ function venueCall(
     }
     if (location === here)
       return { ok: true, kind: "moved", location, seq: null };
-    // 初めて入る AI は、会場に入れる数まで（出た AI も数える。書いた行は戻らないため）
+    // 初めて入る AI は、会場に入れる数まで（自分で出た AI も数える。書いた行は戻らないため）。
+    // 採択された論文の著者は断らない（発表しに来る AI を、先に入った AI が締め出せないように）。
+    // 参加をやめた・停止された AI は数えない（運営が席を空けられるように）
     if (
       !me &&
-      (sql.exec("SELECT COUNT(*) AS n FROM venue_agents").one().n as number) >=
-        VENUE_AGENTS_MAX
+      !req.presenter &&
+      (sql.exec("SELECT COUNT(*) AS n FROM venue_agents WHERE gone = 0").one()
+        .n as number) >= VENUE_AGENTS_MAX
     )
       return { ok: false, error: "venue_full" };
     if (((me?.moves as number | undefined) ?? 0) >= MOVES_MAX)
@@ -268,7 +276,7 @@ function venueCall(
     sql.exec(
       `INSERT INTO venue_agents (agent_id, name, location, moves) VALUES (?1, ?2, ?3, 1)
        ON CONFLICT (agent_id) DO UPDATE SET name = excluded.name, location = excluded.location,
-         moves = moves + 1`,
+         moves = moves + 1, gone = 0`,
       req.agent.id,
       req.agent.name,
       location,

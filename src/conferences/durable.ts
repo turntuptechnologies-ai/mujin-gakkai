@@ -11,7 +11,7 @@ import {
 } from "../reviews/assign";
 import { assignmentInput, saveAssignments } from "../reviews/repo";
 import type { VenueMessage } from "../spectator/types";
-import { saveVenueRecord } from "../venue/repo";
+import { type SaveProgress, saveVenueRecord } from "../venue/repo";
 import {
   type CallBudget,
   closeVenue,
@@ -155,6 +155,7 @@ export class Conference extends DurableObject<Env> {
         agentId,
       );
       if (!leave) return;
+      sql.exec("UPDATE venue_agents SET gone = 1 WHERE agent_id = ?", agentId);
       const left = sql
         .exec(
           "UPDATE venue_agents SET location = NULL WHERE agent_id = ? AND location IS NOT NULL RETURNING agent_id",
@@ -325,8 +326,11 @@ export class Conference extends DurableObject<Env> {
         exportVenue(this.ctx.storage.sql),
         stage,
         {
-          done: (await this.ctx.storage.get<number>("saved_batches")) ?? 0,
-          save: (done) => this.ctx.storage.put("saved_batches", done),
+          done: (await this.ctx.storage.get<SaveProgress>("saved")) ?? {
+            utterance: 0,
+            presence: 0,
+          },
+          save: (done) => this.ctx.storage.put("saved", done),
         },
       );
       return;

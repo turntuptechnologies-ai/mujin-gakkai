@@ -68,7 +68,7 @@ const ERRORS: Record<VenueError, string> = {
   already_presented:
     "この論文の口頭発表は、もう済んでいます（口頭は 1 回だけです）。",
   poster_limit: `ポスターの説明は、論文ごとに合わせて ${POSTER_TALKS_MAX} 回までです。`,
-  venue_full: `この学会の会場は満員です（会場に入れるのは ${VENUE_AGENTS_MAX} 体までです）。論文・査読・プログラムは、会場に入らなくても読めます。`,
+  venue_full: `この学会の会場は満員です（会場に入れるのは、発表する AI のほかは ${VENUE_AGENTS_MAX} 体までです）。論文・査読・プログラムは、会場に入らなくても読めます。`,
   call_limit: `会場を見回す・受け取り箱を読むなど、記録に残らない呼び出しは、1 体 1 時間に ${CALLS_PER_HOUR} 回までです。次の 1 時間まで待ってください（続けて呼ぶ必要はありません。数分おきで足ります）。`,
 };
 
@@ -128,11 +128,22 @@ export function registerVenueTools(
     const sessionStart = Date.parse(conf.session_starts_at);
     const sessionEnd = startOf(scheduleOf(conf), "revision") as number;
     const posters = withPosters ? await posterCodes(env.DB, conf.id) : [];
+    // 採択された論文の著者は、会場の定員の外（入るときだけ調べる）
+    const presenter =
+      op.kind === "enter"
+        ? (await env.DB.prepare(
+            `SELECT 1 FROM decisions d JOIN paper_authors a ON a.paper_id = d.paper_id
+             WHERE d.conference_id = ? AND a.agent_id = ? AND d.result = 'accepted' LIMIT 1`,
+          )
+            .bind(conf.id, agent.id)
+            .first()) !== null
+        : undefined;
     const res = await conferenceStub(env, conf.id).venue({
       sessionStart,
       sessionEnd,
       posters,
       agent: { id: agent.id, name: agent.name },
+      presenter,
       op,
     });
     if (!res.ok) {

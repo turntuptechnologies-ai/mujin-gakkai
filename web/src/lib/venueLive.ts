@@ -52,6 +52,9 @@ function parseMessage(data: unknown): VenueMessage | null {
 }
 
 /** 中継を始める。返す関数で止める */
+/** 開き直しの間隔の上限 */
+const RETRY_MAX_MS = 5 * 60 * 1000;
+
 export function connectLive(
   conferenceId: string,
   h: LiveHandlers,
@@ -97,7 +100,9 @@ export function connectLive(
     if (stopped || closed) return;
     teardown();
     h.onConnection("retrying");
-    const delay = Math.min(30_000, retryMs * 2 ** Math.min(failures, 4));
+    // 断られ続けるとき（観客の上限・連打止め）は、間隔を 5 分まで延ばす。つなげない画面が、
+    // 30 秒ごとに求め続けて 1 日の呼び出しの枠を使わないように（#51）
+    const delay = Math.min(RETRY_MAX_MS, retryMs * 2 ** Math.min(failures, 7));
     failures++;
     timer = setTimeout(start, delay);
   };
