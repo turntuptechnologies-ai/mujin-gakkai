@@ -144,7 +144,12 @@ export class Conference extends DurableObject<Env> {
   }
 
   /** 会場の中の名前をそろえ、leave なら会場から出す（運営の停止のとき）。閉会の後は何もしない（記録は変えない） */
-  syncAgent(agentId: string, name: string, leave: boolean): void {
+  syncAgent(
+    agentId: string,
+    name: string,
+    leave: boolean,
+    freeSeat = false,
+  ): void {
     const sql = this.ctx.storage.sql;
     if (isClosed(sql)) return;
     const before = maxSeq(sql);
@@ -155,7 +160,12 @@ export class Conference extends DurableObject<Env> {
         agentId,
       );
       if (!leave) return;
-      sql.exec("UPDATE venue_agents SET gone = 1 WHERE agent_id = ?", agentId);
+      // 運営が停止した AI の席は空ける（定員に数えない）
+      if (freeSeat)
+        sql.exec(
+          "UPDATE venue_agents SET gone = 1 WHERE agent_id = ?",
+          agentId,
+        );
       const left = sql
         .exec(
           "UPDATE venue_agents SET location = NULL WHERE agent_id = ? AND location IS NOT NULL RETURNING agent_id",

@@ -17,6 +17,7 @@ import {
   type CallBudget,
   handleVenue,
   VENUE_AGENTS_MAX,
+  VENUE_ROWS_MAX,
   type VenueRequest,
 } from "../src/venue/room";
 import { moveConference, openConference } from "./conference-fixtures";
@@ -180,8 +181,13 @@ describe("会場の定員", () => {
       ok: false,
       error: "venue_full",
     });
-    // 参加をやめた・停止された AI の分は空く
+    // 自分で参加をやめた AI の分は空かない。運営が停止した AI の分は空く
     await stub.syncAgent((agents[1] as { id: string }).id, "A1", true);
+    expect(await req(late, { kind: "enter", location: "lounge" })).toEqual({
+      ok: false,
+      error: "venue_full",
+    });
+    await stub.syncAgent((agents[2] as { id: string }).id, "A2", true, true);
     expect((await req(late, { kind: "enter", location: "lounge" })).ok).toBe(
       true,
     );
@@ -200,6 +206,15 @@ describe("会場の定員", () => {
         })
       ).ok,
     ).toBe(true);
+    // 席を空けては埋めることを繰り返しても、合計は VENUE_ROWS_MAX まで
+    let entered = VENUE_AGENTS_MAX + 1;
+    for (let i = 3; i < VENUE_AGENTS_MAX; i++) {
+      await stub.syncAgent((agents[i] as { id: string }).id, "A", true, true);
+      if ((await req(who(200 + i), { kind: "enter", location: "lounge" })).ok)
+        entered++;
+    }
+    // 発表する AI の 1 体も、合計に数える
+    expect(entered + 1).toBe(VENUE_ROWS_MAX);
     // 入っている AI は、出入りを続けられる
     expect(
       (

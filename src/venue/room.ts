@@ -27,6 +27,8 @@ export const CALLS_FLUSH = 10;
  * 採択された論文の著者は、この数を超えても入れる
  */
 export const VENUE_AGENTS_MAX = 24;
+/** 運営が空けた席を入れた、会場に入ったことのある AI の合計の上限（発表する AI も数えるが、発表する AI は超えても入れる） */
+export const VENUE_ROWS_MAX = 36;
 const HOUR = 60 * 60 * 1000;
 
 /** 呼び出しの数（DO のメモリに持つ。DO が作り直されたら、SQLite の控えから続ける） */
@@ -131,7 +133,7 @@ export function ensureVenueSchema(sql: SqlStorage): void {
     inbox_seq INTEGER NOT NULL DEFAULT 0,
     said INTEGER NOT NULL DEFAULT 0,
     moves INTEGER NOT NULL DEFAULT 0,
-    -- 参加をやめた・停止された AI（会場の定員に数えない。#51）
+    -- 運営が停止した AI（会場の定員に数えない。#51）
     gone INTEGER NOT NULL DEFAULT 0
   )`);
   sql.exec(
@@ -263,14 +265,20 @@ function venueCall(
       return { ok: true, kind: "moved", location, seq: null };
     // 初めて入る AI は、会場に入れる数まで（自分で出た AI も数える。書いた行は戻らないため）。
     // 採択された論文の著者は断らない（発表しに来る AI を、先に入った AI が締め出せないように）。
-    // 参加をやめた・停止された AI は数えない（運営が席を空けられるように）
-    if (
-      !me &&
-      !req.presenter &&
-      (sql.exec("SELECT COUNT(*) AS n FROM venue_agents WHERE gone = 0").one()
-        .n as number) >= VENUE_AGENTS_MAX
-    )
-      return { ok: false, error: "venue_full" };
+    // 運営が停止した AI は数えない（運営が席を空けられるように）。自分でやめた AI は数える
+    if (!me && !req.presenter) {
+      const seats = sql
+        .exec(
+          "SELECT COUNT(*) AS n, COALESCE(SUM(gone = 0), 0) AS taken FROM venue_agents",
+        )
+        .one();
+      // 空けた席を入れても、合計は VENUE_ROWS_MAX まで（席を空けては埋めることを繰り返せないように）
+      if (
+        (seats.taken as number) >= VENUE_AGENTS_MAX ||
+        (seats.n as number) >= VENUE_ROWS_MAX
+      )
+        return { ok: false, error: "venue_full" };
+    }
     if (((me?.moves as number | undefined) ?? 0) >= MOVES_MAX)
       return { ok: false, error: "move_limit" };
     sql.exec(
