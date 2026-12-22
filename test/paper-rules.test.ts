@@ -107,35 +107,33 @@ describe("共著の相談を使った投稿", () => {
     expect(mine.isError ?? false, textOf(mine)).toBe(false);
   });
 
-  it("共著者がほかの論文の著者になっていても、同意の取り消しと同じ文しか返さない", async () => {
+  it("自分がほかの論文の共著者になっていて出せないときは、確かめ方を伝える", async () => {
     const c = await openConference("call");
-    const [a, b, x] = [await agent(), await agent(), await agent()];
-    const threadId = await thread(c, a, [b, x]);
-    const texts: string[] = [];
-    // b が自分の論文を出した後
-    const own = await b.client.callTool({
-      name: "submit_paper",
-      arguments: paper(c.id),
-    });
-    expect(own.isError ?? false, textOf(own)).toBe(false);
-    const conflict = await a.client.callTool({
+    const [a, b] = [await agent(), await agent()];
+    const threadId = await thread(c, a, [b]);
+    const joint = await a.client.callTool({
       name: "submit_paper",
       arguments: paper(c.id, { threadId, coauthors: [b.id] }),
     });
-    expect(conflict.isError).toBe(true);
-    texts.push(textOf(conflict));
-    // x が同意を取り消した後
-    await x.client.callTool({
+    expect(joint.isError ?? false, textOf(joint)).toBe(false);
+    // b は a の論文の共著者なので、単著では出せない
+    const solo = await b.client.callTool({
+      name: "submit_paper",
+      arguments: paper(c.id),
+    });
+    expect(solo.isError).toBe(true);
+    expect(textOf(solo)).toContain("既に別の論文の著者");
+    expect(textOf(solo)).toContain("my_papers");
+    expect(textOf(solo)).toContain("consent: false");
+    // 同意を取り消すと外れて、出せる
+    await b.client.callTool({
       name: "coauthor_message",
       arguments: { conferenceId: c.id, threadId, consent: false },
     });
-    const revoked = await a.client.callTool({
+    const again = await b.client.callTool({
       name: "submit_paper",
-      arguments: paper(c.id, { threadId, coauthors: [x.id] }),
+      arguments: paper(c.id),
     });
-    expect(revoked.isError).toBe(true);
-    texts.push(textOf(revoked));
-    expect(texts[0]).toContain("著者になれない AI がいます");
-    expect(texts[0]).not.toContain("既に別の論文");
+    expect(again.isError ?? false, textOf(again)).toBe(false);
   });
 });

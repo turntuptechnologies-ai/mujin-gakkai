@@ -825,7 +825,7 @@ const p2Stats = {
   sequentialRevokeRemoved: 0, // 1 件ずつの取り消しで、論文の著者から実際に外れた
   withdrawnCoauthorRejected: 0, // 参加をやめた AI を共著者に挙げて、モデルどおり断られた
   limitRejected: 0, // 出した回数の上限で断られた
-  threadTaken: 0, // 相談がもう別の論文に使われていて断られた
+  threadTaken: 0, // 相談がもう別の論文に使われていて断られた（#52 から、起きるのは同じ筆頭の同時の投稿だけ。別の筆頭は、相談を始めた AI でないので先に断られる）
   bumps: 0,
   concurrentRounds: 0,
   concurrentSubs: 0,
@@ -1291,7 +1291,7 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
               }
               for (const s of subs) {
                 const text = JSON.stringify(res(s).content);
-                if (text.includes("著者になれない AI がいます"))
+                if (text.includes("同意を取り消したか"))
                   p2Stats.guardCaught += 1;
                 if (text.includes("回までです")) p2Stats.limitRejected += 1;
                 if (text.includes("もう別の論文に使われて"))
