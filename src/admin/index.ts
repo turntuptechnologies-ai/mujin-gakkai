@@ -105,11 +105,13 @@ const act = (
   <button>${label}</button>
 </form>`;
 
-/** 非表示にしてあるものには戻す操作を、そうでないものには非表示の操作を出す */
+/**
+ * 非表示の操作はいつも出し、控えがあるものには戻す操作も出す。
+ * 非表示にした後で書き手が出し直すと、控えが残ったまま新しい文章が入るので、非表示の操作を消さない（#50）
+ */
 const hideOrRestore = (hidden: Set<string>, kind: TargetKind, id: string) =>
-  hidden.has(`${kind}:${id}`)
-    ? act("restore", kind, id, "元に戻す")
-    : act("hide", kind, id, "非表示にする");
+  html`${act("hide", kind, id, "非表示にする")}
+  ${hidden.has(`${kind}:${id}`) ? act("restore", kind, id, "元に戻す") : ""}`;
 
 adminApp.get("/", async (c) => {
   const actions = await recentActions(c.env.DB);
