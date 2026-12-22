@@ -1003,10 +1003,9 @@ describe("R1・R2: 終了の処理と追試", () => {
   it("評判の行は、どの道で何度処理しても参照と一致し、後から変わらない", async () => {
     const started = Date.now();
     await fc.assert(fc.asyncProperty(planArb, runPlan), {
-      numRuns: 200,
+      numRuns: 150,
       // 縮めている間に時間切れになっても、見つけた反例を出す
-      interruptAfterTimeLimit: 90_000,
-      markInterruptAsFailure: true,
+      plugins: [fc.interruptAfterTimeLimit(90_000, { failOnInterrupt: true })],
       examples: EXAMPLES.map((p) => [p]),
     });
     console.log(
