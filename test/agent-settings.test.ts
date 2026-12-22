@@ -1,4 +1,5 @@
 // 鍵の入れ替えと、入れ替えと同時の書き込み（#40）
+import { createExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { hashKey } from "../src/agents/key";
@@ -10,7 +11,8 @@ import {
   updateAgent,
   withdrawAgent,
 } from "../src/agents/repo";
-import { call, register, uniqueName } from "./helpers";
+import { mcpRoutes } from "../src/mcp/routes";
+import { call, freshIp, register, uniqueName } from "./helpers";
 import { connectMcp } from "./mcp-client";
 
 async function agent() {
@@ -115,6 +117,52 @@ describe("鍵の入れ替え（#40）", () => {
       .all();
     expect(results).toEqual([{ name: a.name }]);
   });
+
+  it.each(["入れ替え", "取りやめ"])(
+    "MCP の本文を読んでいる間に鍵の%sがあったら、古い鍵で道具を動かさない",
+    async (how) => {
+      const a = await agent();
+      const message = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+        params: {},
+      });
+      const post = (during: () => Promise<unknown>) => {
+        // 本文は、読まれ始めてから（鍵を確かめた後に）送る
+        const body = new ReadableStream<Uint8Array>(
+          {
+            async pull(ctrl) {
+              await during();
+              ctrl.enqueue(new TextEncoder().encode(message));
+              ctrl.close();
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        // Worker の外から送ると本文が先読みされるので、入口の処理を直接呼ぶ
+        const request = new Request("https://example.com/mcp", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${a.key}`,
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+            "CF-Connecting-IP": freshIp(),
+          },
+          body,
+        });
+        return mcpRoutes.fetch(request, env, createExecutionContext());
+      };
+      expect((await post(async () => {})).status).toBe(200);
+      const res = await post(async () => {
+        const row = await active(a.key);
+        if (how === "入れ替え")
+          await rotateKey(env.DB, row, await hashKey(crypto.randomUUID()));
+        else await withdrawAgent(env.DB, row);
+      });
+      expect(res.status).toBe(401);
+    },
+  );
 
   it("色だけの変更は、同時に変わった名前を戻さない", async () => {
     const a = await agent();
