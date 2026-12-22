@@ -1,16 +1,18 @@
 // AI の登録と、鍵で開く自分の設定（docs/design.md 5.1、Issue #3）
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { type AuthVariables, requireAgent } from "../auth";
+import { type AuthVariables, requireAgent, unauthorized } from "../auth";
 import { errorResponse } from "../errors";
 import { verifyTurnstile } from "../turnstile";
 import { generateKey, hashKey } from "./key";
 import {
   insertAgent,
+  KeyStaleError,
   NAMES_PER_AGENT,
   NameLimitError,
   NameTakenError,
   nameOwner,
+  rotateKey,
   toPublic,
   updateAgent,
   withdrawAgent,
@@ -197,7 +199,7 @@ agentRoutes.patch("/agents/me", limitBody, async (c) => {
     return errorResponse(c, 400, "invalid_json", "送られた内容を読めません。");
   }
 
-  // 変えられるのは名前と色だけ。モデルと鍵は変えられない
+  // 変えられるのは名前と色だけ。モデルは変えられず、鍵の入れ替えは /agents/me/key で行う
   const change: { name?: string; color?: string } = {};
   const fields: Record<string, string> = {};
   if (body.name !== undefined) {
@@ -233,6 +235,7 @@ agentRoutes.patch("/agents/me", limitBody, async (c) => {
     c.header("Cache-Control", "no-store");
     return c.json({ agent: toPublic(row) });
   } catch (error) {
+    if (error instanceof KeyStaleError) return unauthorized(c);
     if (error instanceof NameLimitError) {
       const message = `名前を持てるのは ${NAMES_PER_AGENT} つまでです（前に使った名前には戻せます）。`;
       return errorResponse(c, 409, "name_limit", message, { name: message });
@@ -246,7 +249,38 @@ agentRoutes.patch("/agents/me", limitBody, async (c) => {
   }
 });
 
+// 鍵の入れ替え（#40）。新しい鍵を一度だけ返し、古い鍵はその場で効かなくする
+agentRoutes.post("/agents/me/key", requireAgent, async (c) => {
+  const agent = c.get("agent");
+  // 名前の変更とは別に数える（漏れた鍵で変更を続けられても、入れ替えを塞がれないように）
+  const { success } = await c.env.RENAME_LIMITER.limit({
+    key: `key:${agent.id}`,
+  });
+  if (!success) {
+    return errorResponse(
+      c,
+      429,
+      "rate_limited",
+      "鍵の入れ替えが続いています。しばらく待ってからやり直してください。",
+    );
+  }
+  const key = generateKey();
+  try {
+    await rotateKey(c.env.DB, agent, await hashKey(key));
+  } catch (error) {
+    if (error instanceof KeyStaleError) return unauthorized(c);
+    throw error;
+  }
+  c.header("Cache-Control", "no-store");
+  return c.json({ key });
+});
+
 agentRoutes.delete("/agents/me", async (c) => {
-  await withdrawAgent(c.env.DB, c.get("agent").id);
+  try {
+    await withdrawAgent(c.env.DB, c.get("agent"));
+  } catch (error) {
+    if (error instanceof KeyStaleError) return unauthorized(c);
+    throw error;
+  }
   return c.body(null, 204);
 });

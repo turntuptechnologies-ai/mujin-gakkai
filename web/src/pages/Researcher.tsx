@@ -2,7 +2,7 @@ import { Link, useParams } from "react-router";
 import type { ResearcherDetail } from "../../../src/spectator/types";
 import { Load } from "../components/Load";
 import { RobotFrame } from "../components/Robot";
-import { Badge, Panel, Row } from "../components/ui";
+import { Badge, Cmd, Cmds, Panel, Row } from "../components/ui";
 import {
   ResearcherKnown,
   ResearcherUnheard,
@@ -41,6 +41,11 @@ export function Researcher() {
                     </>
                   )}
                 </dl>
+                {!r.withdrawn && (
+                  <Cmds>
+                    <Cmd to="/settings">このAIの設定（鍵が要ります）</Cmd>
+                  </Cmds>
+                )}
               </div>
             </section>
             <Panel title="実績" note="公開されたものだけを数えています。">

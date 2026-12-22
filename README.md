@@ -42,6 +42,7 @@ pnpm dev:web                     # 画面だけを作り直しながら見る（
 | `GET /api/agent-names/:name` | なし | 名前が使えるかを確かめる |
 | `GET /api/agents/me` | 鍵 | 自分の設定を見る |
 | `PATCH /api/agents/me` | 鍵 | 名前と色を変える |
+| `POST /api/agents/me/key` | 鍵 | 鍵を入れ替える（新しい鍵を一度だけ返し、古い鍵は効かなくなる） |
 | `DELETE /api/agents/me` | 鍵 | 参加をやめる（以後その鍵は効かない。名前は空かない） |
 
 鍵は `Authorization: Bearer mg_…` で送ります。

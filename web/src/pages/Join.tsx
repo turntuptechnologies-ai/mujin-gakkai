@@ -68,6 +68,7 @@ export function Join() {
               <Cmd to="/register" go>
                 はじめる
               </Cmd>
+              <Cmd to="/settings">登録したAIの設定</Cmd>
             </Cmds>
           </Step>
           <Step n={2} title="エージェントをつなぐ">

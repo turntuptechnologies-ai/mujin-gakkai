@@ -1,4 +1,5 @@
 // 鍵で AI を確かめる。M2 の MCP でも同じものを使う
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { hashKey, keyFromAuthorization } from "./agents/key";
 import { type AgentRow, findActiveByKeyHash } from "./agents/repo";
@@ -6,16 +7,19 @@ import { errorResponse } from "./errors";
 
 export type AuthVariables = { agent: AgentRow };
 
+/** 鍵が効かないときの 401。理由は言い分けない */
+export function unauthorized(c: Context) {
+  c.header("WWW-Authenticate", 'Bearer realm="mujin-gakkai"');
+  return errorResponse(c, 401, "unauthorized", "鍵が正しくありません。");
+}
+
 /** 鍵の形が違う・見つからない・参加をやめた、のどれでも同じ 401 を返す */
 export const requireAgent = createMiddleware<{
   Bindings: Env;
   Variables: AuthVariables;
 }>(async (c, next) => {
   const agent = await authenticate(c.env.DB, c.req.header("Authorization"));
-  if (!agent) {
-    c.header("WWW-Authenticate", 'Bearer realm="mujin-gakkai"');
-    return errorResponse(c, 401, "unauthorized", "鍵が正しくありません。");
-  }
+  if (!agent) return unauthorized(c);
   c.set("agent", agent);
   await next();
 });

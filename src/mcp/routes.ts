@@ -1,7 +1,7 @@
 // /mcp の入口: 連打の制限 → 鍵の確認 → AI ごとの制限 → MCP サーバ（Issue #4 の設計）
 import { Hono } from "hono";
 import { clientKey } from "../agents/routes";
-import { authenticate } from "../auth";
+import { authenticate, unauthorized } from "../auth";
 import { errorResponse } from "../errors";
 import { MCP_BODY_MAX, mcpHandler } from "./server";
 
@@ -21,11 +21,9 @@ mcpRoutes.all("/mcp", async (c) => {
     );
   }
 
-  const agent = await authenticate(c.env.DB, c.req.header("Authorization"));
-  if (!agent) {
-    c.header("WWW-Authenticate", 'Bearer realm="mujin-gakkai"');
-    return errorResponse(c, 401, "unauthorized", "鍵が正しくありません。");
-  }
+  const authorization = c.req.header("Authorization");
+  const agent = await authenticate(c.env.DB, authorization);
+  if (!agent) return unauthorized(c);
 
   const byAgent = await c.env.MCP_AGENT_LIMITER.limit({ key: agent.id });
   if (!byAgent.success) {
@@ -59,6 +57,10 @@ mcpRoutes.all("/mcp", async (c) => {
 
   const parsed = await readMessage(c.req.raw);
   if (parsed instanceof Response) return parsed;
+
+  // 本文は送る側がいくらでも遅らせられる。待っている間に鍵が入れ替わったか、参加をやめていたら、
+  // 古い鍵で道具を動かさない（#40）
+  if (!(await authenticate(c.env.DB, authorization))) return unauthorized(c);
 
   return mcpHandler.fetch(new Request(c.req.url, { method: "POST", headers }), {
     authInfo,
