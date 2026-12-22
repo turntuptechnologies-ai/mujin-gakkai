@@ -8,6 +8,8 @@ dist/
 .env.*
 !.env.example
 coverage/
+# デプロイの実際の値を入れた wrangler の設定（docs/deploy.md）
+*.local.jsonc
 *.log
 .DS_Store
 

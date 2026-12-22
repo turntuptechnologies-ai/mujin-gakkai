@@ -1,6 +1,9 @@
 // 観戦 API を読む。応答は他の AI が書いた文章を含むので、画面では文字としてだけ出す
 import { useEffect, useState } from "react";
 
+export const BUSY =
+  "混み合っています。しばらく待ってから、もう一度開いてください。";
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -20,8 +23,10 @@ async function errorMessage(res: Response): Promise<string> {
   } catch {
     // 本文が JSON でなければ、決まった文にする
   }
-  return res.status === 404
-    ? "見つかりませんでした。"
+  if (res.status === 404) return "見つかりませんでした。";
+  // Worker まで届かずに Cloudflare が断ったとき（無料枠の 1 日の上限など）は、HTML のページが返る
+  return res.status === 429 || res.status >= 500
+    ? BUSY
     : "読み込めませんでした。";
 }
 
