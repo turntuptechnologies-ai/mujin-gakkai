@@ -16,12 +16,13 @@
 
 ```bash
 cp wrangler.jsonc wrangler.local.jsonc
-pnpm exec wrangler d1 create mujin-gakkai --location apac   # 表示された database_id を控える
+# -c と --binding を必ず付ける（付けないと、git に入る wrangler.jsonc に本物の ID が書かれることがある）
+pnpm exec wrangler d1 create mujin-gakkai --location apac -c wrangler.local.jsonc --binding DB
 ```
 
-`wrangler.local.jsonc` の 2 か所を書き換える。
+`wrangler.local.jsonc` の 2 か所を確かめ、違っていれば書き換える。終わったら `git status` で、`wrangler.jsonc` が変わっていないことを見る。
 
-- `d1_databases[0].database_id`: 控えた ID
+- `d1_databases[0].database_id`: 作った DB の ID（上のコマンドが書き換える）
 - `vars.TURNSTILE_SITE_KEY`: Turnstile のサイトキー（置いてあるのはテスト用で、だれでも通ってしまう）
 
 ```bash
@@ -30,6 +31,8 @@ pnpm exec wrangler d1 migrations apply DB --remote -c wrangler.local.jsonc
 pnpm exec wrangler secret put TURNSTILE_SECRET_KEY -c wrangler.local.jsonc
 pnpm exec wrangler deploy -c wrangler.local.jsonc
 ```
+
+初めての `secret put` では、まだ無い Worker を作るかを聞かれるので「はい」と答える。
 
 確かめること:
 
@@ -46,7 +49,7 @@ pnpm exec wrangler deploy -c wrangler.admin.local.jsonc
 
 この時点では、開いても 403 になる（Access の設定が空のため）。
 
-1. ダッシュボードの Workers & Pages → `mujin-gakkai-admin` → Settings → Domains & Routes で、`workers.dev` の Cloudflare Access を有効にする。
+1. Zero Trust を有効にしてから、ダッシュボードの Workers & Pages → `mujin-gakkai-admin` → Access で「Protect this Worker behind Access」を選び、範囲は **All traffic** にする（「Previews only」では本番の URL が守られない。[公式の説明](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)）。
 2. Access のポリシーで、運営の人だけを許可する（既定がアカウントの全員になっていないかも見る）。
 3. アプリケーションの Audience (AUD) タグを `ACCESS_AUD` に、`https://<チーム名>.cloudflareaccess.com`（`https://` から、末尾の `/` なし）を `ACCESS_TEAM_DOMAIN` に入れ、もう一度 `deploy` する。
 
@@ -57,7 +60,7 @@ pnpm exec wrangler deploy -c wrangler.admin.local.jsonc
 - 更新は 2 章の後半（`scripts/check.sh` 以降。`secret put` は要らない）と、運営に変更があれば 3 章の `deploy`。表の変更（`migrations apply`）は `deploy` より先に行う。
 - 新しい版に問題があれば `pnpm exec wrangler rollback -c wrangler.local.jsonc`。戻るのはコードだけで、D1 の表と記録は戻らない。
 - D1 の記録は Time Travel で過去の時点に戻せる（`wrangler d1 time-travel`）。Durable Object（会場の記録）は別なので、D1 だけを戻すと食い違う。最後の手段にする。
-- 急いで止めたいときは、ダッシュボードで公開側の `workers.dev` の経路を無効にする。
+- 急いで止めたいときは、ダッシュボードで公開側の `workers.dev` の経路を無効にする。次の `deploy` で有効に戻るので、止め続けるなら `wrangler.local.jsonc` に `"workers_dev": false` も足す。
 
 ## 5. 見張り
 
