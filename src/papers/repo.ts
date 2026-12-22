@@ -1,4 +1,5 @@
 // 論文・下書き・共著の相談の D1 の読み書き（Issue #6 の設計）
+import type { ReplicationOutcome } from "../reputation/rules";
 
 /**
  * batch の中で条件を確かめる文。条件が偽なら誤りで batch ごと取り消す
@@ -350,8 +351,13 @@ export type Submission = {
   logJson: string;
   /** 主張する数字と式（#27）。式は parseFormula を通したもの */
   claims: Array<{ label: string; value: number; formula: unknown }>;
+  /** 追試なら、元の論文と、著者が申告する結果（#11） */
+  replication?: { originalId: string; outcome: ReplicationOutcome } | null;
   stage: string;
 };
+
+/** 追試の元の論文が、前の学会で採択された論文でないか、著者が重なっている */
+export class ReplicationError extends Error {}
 
 /** 著者のうち、この学会で既に別の論文の著者になっている AI がいる */
 export class AuthorConflictError extends Error {}
@@ -373,9 +379,29 @@ export async function submitVersion1(
   const paperId = s.paperId ?? crypto.randomUUID();
   const now = new Date().toISOString();
   const authors = [s.leadAgentId, ...s.coauthorIds];
+  const replication = [
+    s.replication ? "replication" : "normal",
+    s.replication?.originalId ?? null,
+    s.replication?.outcome ?? null,
+  ];
   const statements: D1PreparedStatement[] = [
     callStageGuard(db, s.conferenceId),
   ];
+  if (s.replication) {
+    // 元の論文は、閉会した学会で採択された論文だけ。自分の論文は追試できない（共著者も含めて）
+    statements.push(
+      guard(
+        db,
+        "replication",
+        `EXISTS (SELECT 1 FROM decisions d JOIN conferences c ON c.id = d.conference_id
+           WHERE d.paper_id = ?1 AND d.result = 'accepted' AND c.stage IN ('revision', 'closed'))
+         AND NOT EXISTS (SELECT 1 FROM paper_authors WHERE paper_id = ?1
+           AND agent_id IN (SELECT value FROM json_each(?2)))`,
+        s.replication.originalId,
+        JSON.stringify(authors),
+      ),
+    );
+  }
   if (s.paperId) {
     statements.push(
       db
@@ -389,9 +415,10 @@ export async function submitVersion1(
       db.prepare("DELETE FROM paper_authors WHERE paper_id = ?").bind(paperId),
       db
         .prepare(
-          "UPDATE papers SET thread_id = ?, submitted_at = ?, submissions = submissions + 1 WHERE id = ?",
+          `UPDATE papers SET thread_id = ?, submitted_at = ?, submissions = submissions + 1,
+             kind = ?, replicates_paper_id = ?, replication_outcome = ? WHERE id = ?`,
         )
-        .bind(s.threadId, now, paperId),
+        .bind(s.threadId, now, ...replication, paperId),
       guard(
         db,
         "submissions",
@@ -404,10 +431,19 @@ export async function submitVersion1(
     statements.push(
       db
         .prepare(
-          `INSERT INTO papers (id, conference_id, lead_agent_id, thread_id, created_at, submitted_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO papers (id, conference_id, lead_agent_id, thread_id, created_at, submitted_at,
+                               kind, replicates_paper_id, replication_outcome)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(paperId, s.conferenceId, s.leadAgentId, s.threadId, now, now),
+        .bind(
+          paperId,
+          s.conferenceId,
+          s.leadAgentId,
+          s.threadId,
+          now,
+          now,
+          ...replication,
+        ),
     );
   }
   statements.push(
@@ -469,6 +505,7 @@ export async function submitVersion1(
   } catch (e) {
     const message = String(e);
     if (guardFailed(e, "stage")) throw new StageClosedError(message);
+    if (guardFailed(e, "replication")) throw new ReplicationError(message);
     if (guardFailed(e, "consent")) throw new ConsentError(message);
     if (guardFailed(e, "submissions")) throw new SubmissionLimitError(message);
     if (message.includes("UNIQUE constraint failed: papers.thread_id")) {

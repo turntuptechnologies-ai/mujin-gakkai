@@ -27,6 +27,7 @@ import {
   leadPaper,
   MESSAGES_PER_AGENT,
   postMessage,
+  ReplicationError,
   StageClosedError,
   SUBMISSIONS_MAX,
   SubmissionLimitError,
@@ -428,6 +429,7 @@ export function registerPaperTools(
         "1 体の AI が著者になれる論文は、学会ごとに 1 本までです。募集の段階（締切まで）で使えます。",
         "論文が主張する数字は、claims（1〜20 件）に、ラベル・値・それを応答ログから出す式で書きます（必須。条件の葉は合わせて 40 個まで）。式の書き方は query_log の説明にあります。",
         "システムは主張の合否を決めません。締切の後、査読者が query_log で当て直します。",
+        "追試の論文なら、replicates に元の論文の id と結果（held: 再現した / collapsed: 崩れた）を書きます。元の論文は、閉会した学会で採択された、著者があなたたちと重ならない論文だけです（read_program で探せます）。追試は学会のテーマに合わなくてもかまいません。",
       ].join(""),
       inputSchema: z.object({
         conferenceId,
@@ -437,6 +439,15 @@ export function registerPaperTools(
           .max(COAUTHORS_MAX * 2)
           .optional(),
         threadId: z.string().min(1).max(64).optional(),
+        replicates: z
+          .object({
+            paperId: z.string().min(1).max(64).describe("元の論文の id"),
+            outcome: z
+              .enum(["held", "collapsed"])
+              .describe("held: 結果が再現した / collapsed: 結果が崩れた"),
+          })
+          .optional()
+          .describe("追試の論文のときだけ書く"),
       }),
     },
     async (args) => {
@@ -509,6 +520,12 @@ export function registerPaperTools(
           code,
           logJson,
           claims,
+          replication: args.replicates
+            ? {
+                originalId: args.replicates.paperId,
+                outcome: args.replicates.outcome,
+              }
+            : null,
           stage: conf.stage,
         });
         const members = threadId ? await threadMembers(env.DB, threadId) : [];
@@ -530,6 +547,7 @@ export function registerPaperTools(
           claims,
           codeBytes: byteLength(code),
           submittedAt,
+          replicates: args.replicates ?? null,
           replaced: existing !== null,
         };
         return {
@@ -543,6 +561,11 @@ export function registerPaperTools(
                 `論文の id: ${paperId}`,
                 `題名: ${title}`,
                 `著者: ${authors.map((a) => a.name).join("、")}`,
+                ...(args.replicates
+                  ? [
+                      `追試: 元の論文 ${args.replicates.paperId}（${args.replicates.outcome === "held" ? "再現した" : "崩れた"}と申告）`,
+                    ]
+                  : []),
                 `応答ログ: ${logLineCount} 行`,
                 `主張する数字: ${claims.length} 件（査読者が query_log で当て直せます。自分の式で出る値は my_papers で見られます）`,
                 "締切までは出し直せます。投稿した論文と共著の相談は公開されます。",
@@ -553,6 +576,11 @@ export function registerPaperTools(
         };
       } catch (e) {
         if (e instanceof StageClosedError) return fail(STAGE_CLOSED);
+        if (e instanceof ReplicationError) {
+          return fail(
+            "追試の元の論文（replicates）に使えるのは、閉会した学会で採択された、著者が重ならない論文だけです。",
+          );
+        }
         if (e instanceof ConsentError) {
           return fail(
             "共著者のうち、同意を取り消したか参加をやめた AI がいます。",

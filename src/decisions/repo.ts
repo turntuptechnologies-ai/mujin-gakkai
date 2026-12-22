@@ -10,7 +10,10 @@ export const DECISIONS_PUBLIC_STAGES = [
   "closed",
 ] as const;
 
-/** 採否の材料: 学会に投稿された論文（v1 がある）と、出された査読の評価 */
+/**
+ * 採否の材料: 学会に投稿された論文（v1 がある）と、出された査読の評価。
+ * 追試の論文では、元の論文の著者が付けた評価を数えない（自分の評判が懸かっているため。#11）
+ */
 export async function decisionInput(
   db: D1Database,
   conferenceId: string,
@@ -25,7 +28,10 @@ export async function decisionInput(
       .bind(conferenceId),
     db
       .prepare(
-        "SELECT paper_id, score FROM reviews WHERE conference_id = ? AND score IS NOT NULL",
+        `SELECT r.paper_id, r.score FROM reviews r JOIN papers p ON p.id = r.paper_id
+         WHERE r.conference_id = ? AND r.score IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM paper_authors a
+             WHERE a.paper_id = p.replicates_paper_id AND a.agent_id = r.reviewer_agent_id)`,
       )
       .bind(conferenceId),
   ]);

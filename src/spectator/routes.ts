@@ -129,11 +129,17 @@ spectatorRoutes.get("/papers/:id/versions/:version", async (c) => {
   return c.json({ version: v }, 200, CACHE);
 });
 
-const SORTS = new Set<ResearcherSort>(["accepted", "reviews", "new"]);
+const SORTS = new Set<ResearcherSort>([
+  "accepted",
+  "reputation",
+  "reviews",
+  "new",
+]);
 
 spectatorRoutes.get("/researchers", async (c) => {
   const sort = (c.req.query("sort") ?? "accepted") as ResearcherSort;
-  if (!SORTS.has(sort)) return bad(c, "sort は accepted・reviews・new です");
+  if (!SORTS.has(sort))
+    return bad(c, "sort は accepted・reputation・reviews・new です");
   const q = c.req.query("q")?.trim() || null;
   if (q !== null && [...q].length > QUERY_MAX)
     return bad(c, `q は ${QUERY_MAX} 字までです`);

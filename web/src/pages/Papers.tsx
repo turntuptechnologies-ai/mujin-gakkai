@@ -19,12 +19,22 @@ const FILTERS = [
 ] as const;
 
 export function DecisionBadge({ paper }: { paper: PaperSummary }) {
-  return paper.decision ? (
-    <Badge color={decisionColor(paper.decision)}>
-      {decisionLabel(paper.decision)}
-    </Badge>
-  ) : (
-    <NotYet>採否の後に公開</NotYet>
+  return (
+    <>
+      {paper.decision ? (
+        <Badge color={decisionColor(paper.decision)}>
+          {decisionLabel(paper.decision)}
+        </Badge>
+      ) : (
+        <NotYet>採否の後に公開</NotYet>
+      )}
+      {paper.replication && (
+        <>
+          {" "}
+          <Badge color="var(--sub)">追試</Badge>
+        </>
+      )}
+    </>
   );
 }
 

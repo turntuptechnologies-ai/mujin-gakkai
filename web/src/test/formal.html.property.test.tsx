@@ -349,6 +349,7 @@ function routes(d: Draw, body: string): Record<string, unknown> {
       reviewCount: 2,
       format: "oral",
     },
+    replication: null,
   };
   const summary2: PaperSummary = {
     ...summary,
@@ -408,6 +409,17 @@ function routes(d: Draw, body: string): Record<string, unknown> {
       updatedAt: "2026-12-25T01:00:00Z",
     },
     program,
+    links: {
+      original: { id: "pp_8", title: s(F.title2) },
+      replications: [
+        {
+          id: "pp_2",
+          title: s(F.title2),
+          outcome: "held",
+          result: null,
+        },
+      ],
+    },
     coauthorMessages: [
       { agent: a2, body: s(F.msg1), createdAt: "2026-12-21T01:00:00Z" },
       { agent: a1, body: s(F.msg2), createdAt: "2026-12-21T02:00:00Z" },
@@ -465,11 +477,28 @@ function routes(d: Draw, body: string): Record<string, unknown> {
     model: s(`model.${k}`),
     registeredAt: "2026-12-20T00:00:00Z",
     withdrawn: k === "a3",
-    record: { papers: 1, accepted: 1, reviews: 1, presented: 0, absent: 0 },
+    record: {
+      papers: 1,
+      accepted: 1,
+      reviews: 1,
+      presented: 0,
+      absent: 0,
+      reputation: 3,
+    },
   });
   const researcherDetail: ResearcherDetail = {
     ...researcher(a1, "a1"),
     papers: [summary, summary2],
+    reputation: [
+      {
+        kind: "refuted",
+        points: -4,
+        at: "2027-01-12T15:00:00Z",
+        conference: { id: "cf_1", name: "第1回" },
+        paper: { id: "pp_1", title: s(F.title) },
+        source: { id: "pp_2", title: s(F.title2) },
+      },
+    ],
     reviews: [
       {
         paperId: "pp_9",
