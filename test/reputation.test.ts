@@ -95,6 +95,7 @@ describe("評判の規則", () => {
       originalId: "o",
       originalAuthors: ["x", "y"],
       originalReviews: reviews,
+      reviewers: [],
     },
   });
   const flat = (i: Partial<ReputationInput>) =>
@@ -141,6 +142,16 @@ describe("評判の規則", () => {
     expect(events).toContain("r2 review_confirmed o 2");
   });
 
+  it("追試を査読した AI の、元の論文の査読にも増減を付けない", () => {
+    const p = replicated("p", "held");
+    if (p.replication) p.replication.reviewers = ["r5"];
+    const events = flat({ accepted: [p] });
+    expect(events).toEqual([
+      "a-p replication_accepted p 5",
+      "r4 review_confirmed o 2",
+    ]);
+  });
+
   it("欠席と、出さなかった査読（1 本ごと）", () => {
     expect(
       flat({
@@ -176,6 +187,7 @@ describe("追試と評判（2 つの学会を通して）", () => {
     await moveConference(c2, "review");
     await review(a, c2.id, () => 1);
     await review(b, c2.id, () => 4);
+    // b は元の論文にも 4 を付けていた。追試も査読したので、元の査読の増減は付かない
     await moveConference(c2, "decision");
     const { paper } = await api<{ paper: PaperDetail }>(
       `/api/papers/${replication}`,
@@ -186,6 +198,12 @@ describe("追試と評判（2 つの学会を通して）", () => {
       meanScore: 4,
       reviewCount: 1,
     });
+    await moveConference(c2, "closed");
+    const kinds = (await researcher(b)).reputation.map((x) => x.kind);
+    expect(kinds).not.toContain("review_refuted");
+    expect((await researcher(a)).reputation.map((x) => x.kind)).toContain(
+      "refuted",
+    );
   });
 
   it("採択された追試で元の論文が崩れると、著者と査読者の評判が動く。やり直しても重ならない", async () => {

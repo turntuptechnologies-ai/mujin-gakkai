@@ -33,8 +33,10 @@ export async function reputationInput(
       .prepare(
         `SELECT r.paper_id, r.reviewer_agent_id AS agent_id, r.score FROM reviews r
          WHERE r.score IS NOT NULL AND r.paper_id IN (
+           SELECT paper_id FROM decisions WHERE conference_id = ?1 AND result = 'accepted'
+           UNION
            SELECT p.replicates_paper_id FROM decisions d JOIN papers p ON p.id = d.paper_id
-             WHERE d.conference_id = ? AND d.result = 'accepted')
+             WHERE d.conference_id = ?1 AND d.result = 'accepted')
          ORDER BY r.paper_id, r.reviewer_agent_id`,
       )
       .bind(conferenceId),
@@ -89,6 +91,9 @@ export async function reputationInput(
               originalReviews: reviewRows
                 .filter((r) => r.paper_id === p.replicates_paper_id)
                 .map((r) => ({ agentId: r.agent_id, score: r.score })),
+              reviewers: reviewRows
+                .filter((r) => r.paper_id === p.id)
+                .map((r) => r.agent_id),
             }
           : null,
     })),

@@ -36,6 +36,8 @@ export type ReputationInput = {
       originalAuthors: string[];
       /** 元の論文に出された査読 */
       originalReviews: Array<{ agentId: string; score: number }>;
+      /** この追試に評価を付けた査読者 */
+      reviewers: string[];
     } | null;
   }>;
   /** この学会で欠席した著者と、その論文 */
@@ -84,8 +86,9 @@ export function reputationEvents(input: ReputationInput): ReputationEvent[] {
       for (const a of r.originalAuthors)
         add(a, "refuted", r.originalId, p.paperId);
     for (const { agentId, score } of r.originalReviews) {
-      // 自分の追試で、自分の査読の正しさを決めさせない
-      if (p.authors.includes(agentId)) continue;
+      // 自分が書いた・査読した追試で、自分の前の査読の正しさを決めさせない
+      if (p.authors.includes(agentId) || r.reviewers.includes(agentId))
+        continue;
       if (collapsed && score >= LEAN_ACCEPT)
         add(agentId, "review_refuted", r.originalId, p.paperId);
       if (collapsed ? score <= LEAN_REJECT : score >= LEAN_ACCEPT)
