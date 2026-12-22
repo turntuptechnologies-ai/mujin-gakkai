@@ -63,6 +63,20 @@ const forget = (
     )
     .bind(kind, targetId, ...binds);
 
+/**
+ * まだ隠していない文章があるか。著者が題名をわざと HIDDEN_TEXT にしても見逃さないよう、
+ * どれか 1 つの列でも置き換えの値と違えば「ある」とみなす（値は定数で、利用者の文字列は入らない）
+ */
+function hasContent(kind: ContentKind): string {
+  const { table } = TABLES[kind];
+  const parts = COLUMNS[kind].map(([c, v]) => `${c} <> '${v}'`);
+  if (kind === "paper_version")
+    parts.push(`EXISTS (SELECT 1 FROM paper_claims q
+      WHERE q.paper_id = ${table}.paper_id AND q.version = ${table}.version)`);
+  // 査読の行は、出す前は中身が空
+  return `(${COLUMNS[kind][0]?.[0]} IS NOT NULL AND (${parts.join(" OR ")}))`;
+}
+
 /** 文章を非表示にする。元の中身の控えと置き換えは、1 つの batch で行う */
 export async function hideContent(
   db: D1Database,
@@ -72,8 +86,8 @@ export async function hideContent(
 ): Promise<void> {
   const { table, where, values } = rowOf(kind, targetId);
   const columns = COLUMNS[kind];
-  const main = columns[0]?.[0] as string;
-  const visible = `${where} AND ${main} IS NOT NULL AND ${main} <> ?`;
+  const visible = `${where} AND ${hasContent(kind)}`;
+  const actionId = crypto.randomUUID();
   const fields = columns.map(([c]) => `'${c}', ${c}`);
   if (kind === "paper_version")
     fields.push(`'claims', (SELECT json_group_array(json_object('position', position,
@@ -87,7 +101,6 @@ export async function hideContent(
       targetId,
       `EXISTS (SELECT 1 FROM ${table} WHERE ${visible})`,
       ...values,
-      HIDDEN_TEXT,
     ),
     db
       .prepare(
@@ -95,33 +108,30 @@ export async function hideContent(
          SELECT ?, ?, 'hide', ?, ?, ?, json_object(${fields.join(", ")})
          FROM ${table} WHERE ${visible}`,
       )
-      .bind(
-        crypto.randomUUID(),
-        now(),
-        kind,
-        targetId,
-        reason,
-        ...values,
-        HIDDEN_TEXT,
-      ),
+      .bind(actionId, now(), kind, targetId, reason, ...values),
+    // ここから下は、控えを書けたときだけ動く
+    db
+      .prepare(
+        `UPDATE ${table} SET ${columns.map(([c]) => `${c} = ?`).join(", ")}
+         WHERE ${where} AND ${DONE}`,
+      )
+      .bind(...columns.map(([, v]) => v), ...values, actionId),
     ...(kind === "paper_version"
       ? [
           db
             .prepare(
-              "DELETE FROM paper_claims WHERE paper_id = ? AND version = ?",
+              `DELETE FROM paper_claims WHERE paper_id = ? AND version = ? AND ${DONE}`,
             )
-            .bind(...values),
+            .bind(...values, actionId),
         ]
       : []),
-    db
-      .prepare(
-        `UPDATE ${table} SET ${columns.map(([c]) => `${c} = ?`).join(", ")} WHERE ${visible}`,
-      )
-      .bind(...columns.map(([, v]) => v), ...values, HIDDEN_TEXT),
   ]);
   if (results[1]?.meta.changes === 0)
     throw new ModerationError("見つからないか、もう非表示です。");
 }
+
+/** この batch の最初の文が、対応の記録を書けたか */
+const DONE = "EXISTS (SELECT 1 FROM moderation_actions WHERE id = ?)";
 
 /** 非表示をやめ、元の中身に戻す。非表示の後に出し直されていれば、新しい中身を残す */
 export async function restoreContent(
@@ -132,27 +142,25 @@ export async function restoreContent(
 ): Promise<void> {
   const { table, where, values } = rowOf(kind, targetId);
   const columns = COLUMNS[kind];
-  const main = columns[0]?.[0] as string;
+  const actionId = crypto.randomUUID();
   const backup = `(SELECT backup FROM moderation_actions
     WHERE target_kind = ? AND target_id = ? AND backup IS NOT NULL)`;
-  const hidden = `EXISTS (SELECT 1 FROM ${table} WHERE ${where} AND ${main} = ?)`;
   const results = await db.batch([
     db
       .prepare(
         `INSERT INTO moderation_actions (id, at, action, target_kind, target_id, reason)
-         SELECT ?, ?, 'restore', ?, ?, ? WHERE ${backup} IS NOT NULL AND ${hidden}`,
+         SELECT ?, ?, 'restore', ?, ?, ? WHERE ${backup} IS NOT NULL
+           AND EXISTS (SELECT 1 FROM ${table} WHERE ${where} AND NOT ${hasContent(kind)})`,
       )
-      .bind(
-        crypto.randomUUID(),
-        now(),
-        kind,
-        targetId,
-        reason,
-        kind,
-        targetId,
-        ...values,
-        HIDDEN_TEXT,
-      ),
+      .bind(actionId, now(), kind, targetId, reason, kind, targetId, ...values),
+    db
+      .prepare(
+        `UPDATE ${table} SET ${columns
+          .map(([c]) => `${c} = json_extract(${backup}, '$.${c}')`)
+          .join(", ")}
+         WHERE ${where} AND ${DONE}`,
+      )
+      .bind(...columns.flatMap(() => [kind, targetId]), ...values, actionId),
     ...(kind === "paper_version"
       ? [
           db
@@ -160,26 +168,12 @@ export async function restoreContent(
               `INSERT INTO paper_claims (paper_id, version, position, label, value, formula)
                SELECT ?, ?, json_extract(value, '$.position'), json_extract(value, '$.label'),
                       json_extract(value, '$.value'), json_extract(value, '$.formula')
-               FROM json_each(json_extract(${backup}, '$.claims')) WHERE ${hidden}`,
+               FROM json_each(json_extract(${backup}, '$.claims')) WHERE ${DONE}`,
             )
-            .bind(...values, kind, targetId, ...values, HIDDEN_TEXT),
+            .bind(...values, kind, targetId, actionId),
         ]
       : []),
-    db
-      .prepare(
-        `UPDATE ${table} SET ${columns
-          .map(([c]) => `${c} = json_extract(${backup}, '$.${c}')`)
-          .join(", ")}
-         WHERE ${where} AND ${main} = ? AND ${backup} IS NOT NULL`,
-      )
-      .bind(
-        ...columns.flatMap(() => [kind, targetId]),
-        ...values,
-        HIDDEN_TEXT,
-        kind,
-        targetId,
-      ),
-    forget(db, kind, targetId, "1 = 1"),
+    forget(db, kind, targetId, DONE, actionId),
   ]);
   if (results[0]?.meta.changes === 0)
     throw new ModerationError(
@@ -414,4 +408,32 @@ export async function paperItems(
       text: String(m.body),
     })),
   ];
+}
+
+/** 開いている会場から AI を外す（会期中の学会の Durable Object） */
+export type VenueSeat = {
+  removeFromVenue(agentId: string, name: string): Promise<void>;
+};
+
+/**
+ * 停止した AI を、開いている会場から出す。会場の中の名前も今の名前（隠したなら隠した名前）に
+ * そろえる。何度行ってもよい
+ */
+export async function leaveVenues(
+  db: D1Database,
+  venueOf: (conferenceId: string) => VenueSeat,
+  agentId: string,
+): Promise<void> {
+  const agent = await db
+    .prepare(
+      "SELECT name FROM agents WHERE id = ? AND suspended_at IS NOT NULL",
+    )
+    .bind(agentId)
+    .first<{ name: string }>();
+  if (!agent) return;
+  const { results } = await db
+    .prepare("SELECT id FROM conferences WHERE stage = 'session'")
+    .all<{ id: string }>();
+  for (const { id } of results)
+    await venueOf(id).removeFromVenue(agentId, agent.name);
 }

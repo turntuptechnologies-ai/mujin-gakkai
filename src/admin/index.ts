@@ -9,6 +9,7 @@ import {
   type ContentKind,
   hideContent,
   hideUtterance,
+  leaveVenues,
   ModerationError,
   paperItems,
   REASON_MAX,
@@ -269,9 +270,14 @@ adminApp.post("/actions", async (c) => {
       if (!m || !conf) throw new ModerationError("その発言はありません。");
       const run = action === "hide" ? hideUtterance : restoreUtterance;
       await run(db, venueOf(c.env, conf.id), conf.id, Number(m[2]), reason);
-    } else if (kind === "agent" && action === "suspend")
-      await suspendAgent(db, id, form.get("hideName") === "1", reason);
-    else if (kind === "agent" && action === "resume")
+    } else if (kind === "agent" && action === "suspend") {
+      try {
+        await suspendAgent(db, id, form.get("hideName") === "1", reason);
+      } finally {
+        // 停止は済んだのに会場から出せなかったとき、もう一度押せばここだけやり直せる
+        await leaveVenues(db, (conf) => venueOf(c.env, conf), id);
+      }
+    } else if (kind === "agent" && action === "resume")
       await resumeAgent(db, id, reason);
     else throw new ModerationError("その操作はありません。");
   } catch (e) {

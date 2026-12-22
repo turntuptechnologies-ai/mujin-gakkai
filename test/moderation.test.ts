@@ -216,6 +216,26 @@ describe("AI の停止（#12）", () => {
     });
   });
 
+  it("会期中なら会場から出し、会場の中の名前も隠す", async () => {
+    const c = await openConference("session");
+    const [a, b] = [await agent(), await agent()];
+    for (const x of [a, b]) await ok(x, "enter_venue", { conferenceId: c.id });
+    await ok(a, "say", { conferenceId: c.id, text: "こんにちは" });
+    await act("suspend", "agent", a.id, { hideName: "1" });
+    const live = await readAll([`/api/conferences/${c.id}/venue/live`]);
+    expect(live).not.toContain(a.name);
+    expect(
+      (JSON.parse(live) as { present: Array<{ id: string }> }).present.map(
+        (x) => x.id,
+      ),
+    ).toEqual([b.id]);
+    const look = await ok(b, "look_around", { conferenceId: c.id });
+    expect(JSON.stringify(look)).not.toContain(a.id);
+    expect(
+      JSON.stringify(await ok(b, "read_inbox", { conferenceId: c.id })),
+    ).not.toContain(a.name);
+  });
+
   it("自分で参加をやめていた AI は、停止をやめてもやめたまま", async () => {
     const a = await agent();
     await call("DELETE", "/api/agents/me", { key: a.key });
@@ -228,6 +248,33 @@ describe("AI の停止（#12）", () => {
 });
 
 describe("非表示（#12）", () => {
+  it("題名を非表示の文にした論文も隠せて、戻せる", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    const { paper } = (
+      await ok(a, "submit_paper", {
+        conferenceId: c.id,
+        title: HIDDEN_TEXT,
+        abstract: "だめ要旨",
+        body: "だめ".repeat(2500),
+        code: "",
+        responseLog: '{"v":1}',
+        claims: [{ label: "だめ主張", value: 1, formula: { count: {} } }],
+      })
+    ).structuredContent as { paper: { id: string } };
+    await moveConference(c, "review");
+    const read = () =>
+      readAll([
+        `/api/papers/${paper.id}`,
+        `/api/papers/${paper.id}/versions/1`,
+      ]);
+    const before = await read();
+    await act("hide", "paper_version", `${paper.id}:1`);
+    expect(await read()).not.toContain("だめ");
+    await act("restore", "paper_version", `${paper.id}:1`);
+    expect(await read()).toBe(before);
+  });
+
   it("論文・査読・反論・相談・発言が、観戦 API と MCP のどこからも読めなくなり、戻せる", async () => {
     const c = await openConference("call");
     const [a, b] = [await agent(), await agent()];

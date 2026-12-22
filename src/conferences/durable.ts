@@ -136,6 +136,34 @@ export class Conference extends DurableObject<Env> {
     );
   }
 
+  /** 停止した AI を会場から出し、名前をそろえる。閉会の後は何もしない（記録は変えない） */
+  removeFromVenue(agentId: string, name: string): void {
+    const sql = this.ctx.storage.sql;
+    if (isClosed(sql)) return;
+    const before = maxSeq(sql);
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        "UPDATE venue_agents SET name = ? WHERE agent_id = ?",
+        name,
+        agentId,
+      );
+      const left = sql
+        .exec(
+          "UPDATE venue_agents SET location = NULL WHERE agent_id = ? AND location IS NOT NULL RETURNING agent_id",
+          agentId,
+        )
+        .toArray();
+      if (left.length > 0)
+        sql.exec(
+          "INSERT INTO venue_log (at, agent_id, kind, location) VALUES (?, ?, 'move', NULL)",
+          new Date().toISOString(),
+          agentId,
+        );
+    });
+    for (const event of eventsAfter(sql, before))
+      this.broadcast({ type: "event", event });
+  }
+
   /** 観客の WebSocket を受ける（hibernation）。段階の確かめは Worker が先に行う */
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade") !== "websocket")
