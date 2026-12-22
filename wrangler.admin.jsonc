@@ -6,7 +6,11 @@
   "main": "src/admin/index.ts",
   "compatibility_date": "2026-12-19",
   "compatibility_flags": ["nodejs_compat"],
-  "observability": { "enabled": true },
+  // 呼び出しごとのログ（接続元や URL が残る）は取らない。参加者と観客の情報を持たないため。console に出した誤りは残る
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
   // 版ごとの URL は作らない（Access の外に出る口を増やさないため）
   "preview_urls": false,
   "d1_databases": [

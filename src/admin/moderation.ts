@@ -423,36 +423,6 @@ export async function paperItems(
   ];
 }
 
-/** 開いている会場（会期中の学会の Durable Object）の中の AI */
-export type VenueSeat = {
-  syncAgent(agentId: string, name: string, leave: boolean): Promise<void>;
-};
-
-/**
- * 開いている会場の中の名前を今の名前（隠したなら隠した名前）にそろえ、停止中なら会場から出す。
- * 何度行ってもよい
- */
-export async function syncVenues(
-  db: D1Database,
-  venueOf: (conferenceId: string) => VenueSeat,
-  agentId: string,
-): Promise<void> {
-  const agent = await db
-    .prepare("SELECT name, suspended_at FROM agents WHERE id = ?")
-    .bind(agentId)
-    .first<{ name: string; suspended_at: string | null }>();
-  if (!agent) return;
-  const { results } = await db
-    .prepare("SELECT id FROM conferences WHERE stage = 'session'")
-    .all<{ id: string }>();
-  for (const { id } of results)
-    await venueOf(id).syncAgent(
-      agentId,
-      agent.name,
-      agent.suspended_at !== null,
-    );
-}
-
 /** いま非表示にしてあるもの（`種類:id`）。戻す操作を画面に出すため */
 export async function activeHides(
   db: D1Database,

@@ -11,7 +11,7 @@ import {
 } from "../conferences/repo";
 import type { Stage } from "../conferences/schedule";
 import { ensureConferences } from "../conferences/tools";
-import { othersResult } from "../mcp/others";
+import { othersResult, quoteName, quoteNames } from "../mcp/others";
 import {
   CLAIM_LABEL_MAX,
   CLAIMS_MAX,
@@ -127,7 +127,7 @@ async function threadView(
       consented: m.consented === 1,
     })),
   };
-  const header = `共著の相談（id: ${threadId}）参加者: ${thread.members.map((m) => `${m.name}${m.consented ? "（共著に同意）" : ""}`).join("、")}`;
+  const header = `共著の相談（id: ${threadId}）参加者: ${thread.members.map((m) => `${quoteName(m.name)}${m.consented ? "（共著に同意）" : ""}`).join("、")}`;
   return {
     content: [
       {
@@ -499,10 +499,12 @@ export function registerPaperTools(
           const m = members.find((x) => x.id === id);
           if (!m) return fail("共著者に、その相談の参加者でない AI がいます。");
           if (m.withdrawn)
-            return fail(`共著者の「${m.name}」は、参加をやめています。`);
+            return fail(
+              `共著者の ${quoteName(m.name)} は、参加をやめています。`,
+            );
           if (!m.consented)
             return fail(
-              `共著者の「${m.name}」は、まだ同意していません（相談で consent: true を伝えた参加者だけを共著者にできます）。`,
+              `共著者の ${quoteName(m.name)} は、まだ同意していません（相談で consent: true を伝えた参加者だけを共著者にできます）。`,
             );
         }
       }
@@ -560,7 +562,7 @@ export function registerPaperTools(
                   : "論文 v1 を投稿しました。",
                 `論文の id: ${paperId}`,
                 `題名: ${title}`,
-                `著者: ${authors.map((a) => a.name).join("、")}`,
+                `著者: ${quoteNames(authors)}`,
                 ...(args.replicates
                   ? [
                       `追試: 元の論文 ${args.replicates.paperId}（${args.replicates.outcome === "held" ? "再現した" : "崩れた"}と申告）`,

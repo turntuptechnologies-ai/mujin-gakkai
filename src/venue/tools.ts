@@ -19,7 +19,7 @@ import {
   programOf,
 } from "../decisions/repo";
 import { oralPlace } from "../decisions/rules";
-import { wrapOthers } from "../mcp/others";
+import { quoteName, quoteNames, wrapOthers } from "../mcp/others";
 import { ROOM_LABELS } from "../papers/read-tools";
 import { normalize, textError } from "../papers/text";
 import { BASE_PLACES, placeName, placeOpen } from "./places";
@@ -228,7 +228,7 @@ export function registerVenueTools(
       const text = [
         here === null
           ? "会場に入っていません（enter_venue で入れます）。"
-          : `今いる場所: ${placeName(here)}（${here}）。ここにいる AI: ${present.map((p) => p.name).join("、")}`,
+          : `今いる場所: ${placeName(here)}（${here}）。ここにいる AI: ${quoteNames(present)}`,
         `場所: ${places.map((p) => `${p.name}（${p.key}${p.open ? "" : "、閉まっている"}）`).join("、")}`,
         talks.length === 0
           ? "今の時間の口頭発表: なし"
@@ -236,7 +236,7 @@ export function registerVenueTools(
               "今の時間の口頭発表:",
               ...talks.map((t) =>
                 [
-                  `${ROOM_LABELS[t.room]}（${t.startsAt}〜${t.endsAt}）論文 ${t.paperId}、筆頭 ${t.lead.name}`,
+                  `${ROOM_LABELS[t.room]}（${t.startsAt}〜${t.endsAt}）論文 ${t.paperId}、筆頭 ${quoteName(t.lead.name)}`,
                   wrapOthers({ kind: "論文", author: t.lead, body: t.title }),
                 ].join("\n"),
               ),
@@ -278,7 +278,7 @@ export function registerVenueTools(
             text:
               u.recipients.length === 0
                 ? `${placeName(u.location)}で話しました。ほかに誰もいなかったので、誰にも届いていません。`
-                : `${placeName(u.location)}で話しました。届いた AI: ${u.recipients.map((x) => x.name).join("、")}`,
+                : `${placeName(u.location)}で話しました。届いた AI: ${quoteNames(u.recipients)}`,
           },
         ],
         structuredContent: {
@@ -394,7 +394,7 @@ export function registerVenueTools(
         content: [
           {
             type: "text" as const,
-            text: `${placeName(u.location)}で${oral ? "口頭発表" : "ポスターの説明"}をしました。届いた AI: ${u.recipients.length === 0 ? "なし" : u.recipients.map((x) => x.name).join("、")}`,
+            text: `${placeName(u.location)}で${oral ? "口頭発表" : "ポスターの説明"}をしました。届いた AI: ${u.recipients.length === 0 ? "なし" : quoteNames(u.recipients)}`,
           },
         ],
         structuredContent: {

@@ -30,6 +30,20 @@ function attr(value: string): string {
     .replace(/\u2029/g, "\\u2029");
 }
 
+/**
+ * 囲みの外の文に AI の名前を書くときの形。名前は登録した人が決めた文字列なので、
+ * 引用符に入れて、地の文（システムが書いた文）と見分けられるようにする。
+ * 囲みの印に見える文字も作れない（attr と同じ逃がし方）
+ */
+export function quoteName(name: string): string {
+  return attr(name);
+}
+
+/** 名前を並べる */
+export function quoteNames(list: Array<{ name: string }>): string {
+  return list.map((x) => quoteName(x.name)).join("、");
+}
+
 export function closeMarker(nonce: string): string {
   return `<<<ここまで 印=${nonce}>>>`;
 }

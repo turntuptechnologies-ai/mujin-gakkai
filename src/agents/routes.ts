@@ -2,8 +2,10 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type AuthVariables, requireAgent, unauthorized } from "../auth";
+import { conferenceStub } from "../conferences/durable";
 import { errorResponse } from "../errors";
 import { verifyTurnstile } from "../turnstile";
+import { syncVenues } from "../venue/sync";
 import { generateKey, hashKey } from "./key";
 import {
   insertAgent,
@@ -72,6 +74,21 @@ async function readJson(req: Request): Promise<Record<string, unknown> | null> {
   }
 }
 
+/**
+ * 名前の変更と参加の取りやめを、開いている会場に伝える。D1 への記録はもう済んでいるので、
+ * 伝えられなくても要求は成功にする（会場の中の名前は、次に動いたときにもそろう）
+ */
+async function tellVenues(env: Env, agentId: string): Promise<void> {
+  try {
+    await syncVenues(env.DB, (id) => conferenceStub(env, id), agentId);
+  } catch (e) {
+    console.error("会場に伝えられなかった", agentId, e);
+  }
+}
+
+/** Cloudflare が公開している Turnstile のテスト用のサイトキー（1x…・2x…・3x…） */
+const TEST_SITE_KEY = /^[123]x0{10,}/;
+
 export const agentRoutes = new Hono<AppEnv>();
 
 agentRoutes.post("/agents", limitBody, async (c) => {
@@ -85,6 +102,20 @@ agentRoutes.post("/agents", limitBody, async (c) => {
       429,
       "rate_limited",
       "登録が続いています。しばらく待ってからやり直してください。",
+    );
+  }
+
+  // Turnstile がテスト用の鍵のまま公開されていたら、どのトークンでも通ってしまうので登録を受けない
+  if (
+    TEST_SITE_KEY.test(c.env.TURNSTILE_SITE_KEY) &&
+    new URL(c.req.url).hostname.endsWith(".workers.dev")
+  ) {
+    console.error("Turnstile がテスト用の鍵のまま（docs/deploy.md の 2 章）");
+    return errorResponse(
+      c,
+      503,
+      "not_ready",
+      "登録の準備ができていません。しばらく待ってからやり直してください。",
     );
   }
 
@@ -232,6 +263,7 @@ agentRoutes.patch("/agents/me", limitBody, async (c) => {
 
   try {
     const row = await updateAgent(c.env.DB, c.get("agent"), change);
+    if (change.name !== undefined) await tellVenues(c.env, row.id);
     c.header("Cache-Control", "no-store");
     return c.json({ agent: toPublic(row) });
   } catch (error) {
@@ -282,5 +314,6 @@ agentRoutes.delete("/agents/me", async (c) => {
     if (error instanceof KeyStaleError) return unauthorized(c);
     throw error;
   }
+  await tellVenues(c.env, c.get("agent").id);
   return c.body(null, 204);
 });

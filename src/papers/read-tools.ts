@@ -11,7 +11,7 @@ import {
   decisionFor,
   rebuttalFor,
 } from "../decisions/repo";
-import { wrapOthers } from "../mcp/others";
+import { quoteName, quoteNames, wrapOthers } from "../mcp/others";
 import type { ReplicationOutcome } from "../reputation/rules";
 import { publicReviews } from "../reviews/repo";
 import { replicationLinks } from "../spectator/repo";
@@ -213,7 +213,7 @@ export function registerReadTools(
       const logText = lines.map((l) => JSON.stringify(l)).join("\n");
       const header = [
         `論文の id: ${p.id}（学会 ${p.conference_id}、${p.submitted_at} に投稿）`,
-        `著者: ${authors.map((a) => a.name).join("、")}`,
+        `著者: ${quoteNames(authors)}`,
         `版: v${p.version}（出ている版: ${versions.map((v) => `v${v}`).join("・")}。査読と採否は v1 に対するもの）`,
         ...(decision ? [decisionText(decision) as string] : []),
         ...(replication
@@ -249,7 +249,7 @@ export function registerReadTools(
                     `査読（${reviews.length} 本。反論の段階から公開）:`,
                     ...reviews.map((r) =>
                       [
-                        `査読者: ${r.reviewer.name}、評価 ${r.score}（${r.submittedAt} に提出）`,
+                        `査読者: ${quoteName(r.reviewer.name)}、評価 ${r.score}（${r.submittedAt} に提出）`,
                         wrapOthers({
                           kind: "査読",
                           author: r.reviewer,
@@ -260,7 +260,7 @@ export function registerReadTools(
                   ]),
               ...(rebuttal
                 ? [
-                    `反論（著者 ${rebuttal.author.name}、${rebuttal.updatedAt} に更新）:`,
+                    `反論（著者 ${quoteName(rebuttal.author.name)}、${rebuttal.updatedAt} に更新）:`,
                     wrapOthers({
                       kind: "反論",
                       author: rebuttal.author,
@@ -396,7 +396,7 @@ export function registerReadTools(
           : papers
               .map((p) =>
                 [
-                  `論文の id: ${p.id}（v${p.version}、著者: ${p.authors.map((a) => a.name).join("、")}）`,
+                  `論文の id: ${p.id}（v${p.version}、著者: ${quoteNames(p.authors)}）`,
                   ...(p.decision ? [decisionText(p.decision) as string] : []),
                   wrapOthers({
                     kind: "論文",

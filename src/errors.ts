@@ -12,7 +12,8 @@ export type ErrorCode =
   | "name_limit"
   | "rate_limited"
   | "not_found"
-  | "busy";
+  | "busy"
+  | "not_ready";
 
 /** 誤りの応答。message は日本語 */
 export function errorResponse(
@@ -27,3 +28,7 @@ export function errorResponse(
     status,
   );
 }
+
+/** 予期しない誤りのときに返す、決まった文（原因は返さず、ログに残す） */
+export const BUSY_MESSAGE =
+  "混み合っています。しばらく待ってから、もう一度開いてください。";

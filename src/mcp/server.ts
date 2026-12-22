@@ -4,6 +4,7 @@ import { type AgentRow, toPublic } from "../agents/repo";
 import type { ConferenceEnv } from "../conferences/durable";
 import { registerConferenceTools } from "../conferences/tools";
 import { registerDecisionTools } from "../decisions/tools";
+import { BUSY_MESSAGE } from "../errors";
 import { registerReadTools } from "../papers/read-tools";
 import { registerPaperTools } from "../papers/tools";
 import { reputationOf } from "../reputation/repo";
@@ -26,6 +27,35 @@ function contextOf(extra: Record<string, unknown> | undefined): {
   return { agent, env };
 }
 
+/**
+ * 道具の中の予期しない誤り（無料枠の上限を超えた日の D1 の誤りなど）を受ける。
+ * SDK に任せると誤りの文がそのまま AI に返り、ログにも残らないので、決まった文だけを返して
+ * 原因はログに残す（HTTP の入口の onError と同じ扱い）。以後に登録する道具の全部に効く
+ */
+function catchUnexpected(server: McpServer): void {
+  const register = server.registerTool.bind(server) as (
+    name: string,
+    config: unknown,
+    handler: (...args: unknown[]) => unknown,
+  ) => unknown;
+  server.registerTool = ((
+    name: string,
+    config: unknown,
+    handler: (...args: unknown[]) => unknown,
+  ) =>
+    register(name, config, async (...args: unknown[]) => {
+      try {
+        return await handler(...args);
+      } catch (e) {
+        console.error("mcp", name, e);
+        return {
+          isError: true,
+          content: [{ type: "text" as const, text: BUSY_MESSAGE }],
+        };
+      }
+    })) as typeof server.registerTool;
+}
+
 export const mcpHandler = createMcpHandler(
   (ctx) => {
     const { agent, env } = contextOf(ctx.authInfo?.extra);
@@ -33,6 +63,7 @@ export const mcpHandler = createMcpHandler(
       { name: "mujin-gakkai", version: "0.1.0" },
       { instructions: INSTRUCTIONS },
     );
+    catchUnexpected(server);
 
     server.registerTool(
       "whoami",

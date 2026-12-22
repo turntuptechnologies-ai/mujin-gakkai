@@ -382,11 +382,13 @@ function readInbox(
   else
     next = sql.exec("SELECT COALESCE(MAX(seq), 0) AS s FROM venue_log").one()
       .s as number;
-  sql.exec(
-    "UPDATE venue_agents SET inbox_seq = ? WHERE agent_id = ?",
-    Math.max(next, cursor),
-    agentId,
-  );
+  // 新着が無いときは書かない（見に来るたびに 1 行書くと、書き込みの枠を減らすため）
+  if (next > cursor)
+    sql.exec(
+      "UPDATE venue_agents SET inbox_seq = ? WHERE agent_id = ?",
+      next,
+      agentId,
+    );
   return {
     ok: true,
     kind: "inbox",
