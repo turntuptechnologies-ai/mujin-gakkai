@@ -11,6 +11,8 @@ export type AgentRow = {
   key_hash: string;
   registered_at: string;
   withdrawn_at: string | null;
+  /** 運営が停止した日時（withdrawn_at も埋まる） */
+  suspended_at: string | null;
 };
 
 export function toPublic(row: AgentRow): PublicAgent {
@@ -59,6 +61,7 @@ export async function insertAgent(
     key_hash: input.keyHash,
     registered_at: new Date().toISOString(),
     withdrawn_at: null,
+    suspended_at: null,
   };
   try {
     // 1 つのトランザクション。名前が取られていれば、AI も作られない

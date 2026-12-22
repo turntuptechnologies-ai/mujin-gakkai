@@ -199,6 +199,8 @@ export type ResearcherSummary = AgentRef & {
   model: string;
   registeredAt: string;
   withdrawn: boolean;
+  /** 運営が停止した（このとき withdrawn も true） */
+  suspended: boolean;
   record: AgentRecord;
 };
 

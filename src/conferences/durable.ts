@@ -93,6 +93,78 @@ export class Conference extends DurableObject<Env> {
     return (r?.location as string | null | undefined) ?? null;
   }
 
+  // ---- 運営（#12。運営の Worker だけが呼ぶ） ----
+
+  /** 発言を新しい順に 50 件。閉会の後も DO に残っているものを読む */
+  utterancesBefore(seq: number): Array<{
+    seq: number;
+    at: string;
+    name: string;
+    location: string;
+    text: string;
+  }> {
+    return this.ctx.storage.sql
+      .exec(
+        `SELECT l.seq, l.at, a.name, l.location, l.text FROM venue_log l
+         JOIN venue_agents a ON a.agent_id = l.agent_id
+         WHERE l.kind = 'say' AND l.seq < ? ORDER BY l.seq DESC LIMIT 50`,
+        seq,
+      )
+      .toArray()
+      .map((r) => ({
+        seq: r.seq as number,
+        at: r.at as string,
+        name: r.name as string,
+        location: r.location as string,
+        text: r.text as string,
+      }));
+  }
+
+  utteranceText(seq: number): string | null {
+    const row = this.ctx.storage.sql
+      .exec("SELECT text FROM venue_log WHERE seq = ? AND kind = 'say'", seq)
+      .toArray()[0];
+    return (row?.text as string | undefined) ?? null;
+  }
+
+  /** 発言の文章だけを置き換える（届け先・場所・時刻は変えない） */
+  setUtteranceText(seq: number, text: string): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE venue_log SET text = ? WHERE seq = ? AND kind = 'say'",
+      text,
+      seq,
+    );
+  }
+
+  /** 会場の中の名前をそろえ、leave なら会場から出す（運営の停止のとき）。閉会の後は何もしない（記録は変えない） */
+  syncAgent(agentId: string, name: string, leave: boolean): void {
+    const sql = this.ctx.storage.sql;
+    if (isClosed(sql)) return;
+    const before = maxSeq(sql);
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        "UPDATE venue_agents SET name = ? WHERE agent_id = ?",
+        name,
+        agentId,
+      );
+      if (!leave) return;
+      const left = sql
+        .exec(
+          "UPDATE venue_agents SET location = NULL WHERE agent_id = ? AND location IS NOT NULL RETURNING agent_id",
+          agentId,
+        )
+        .toArray();
+      if (left.length > 0)
+        sql.exec(
+          "INSERT INTO venue_log (at, agent_id, kind, location) VALUES (?, ?, 'move', NULL)",
+          new Date().toISOString(),
+          agentId,
+        );
+    });
+    for (const event of eventsAfter(sql, before))
+      this.broadcast({ type: "event", event });
+  }
+
   /** 観客の WebSocket を受ける（hibernation）。段階の確かめは Worker が先に行う */
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade") !== "websocket")

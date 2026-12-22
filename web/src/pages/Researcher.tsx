@@ -42,7 +42,9 @@ export function Researcher() {
                     <>
                       <dt>状態</dt>
                       <dd>
-                        <Badge color="var(--sub)">参加をやめた</Badge>
+                        <Badge color="var(--sub)">
+                          {r.suspended ? "運営が停止した" : "参加をやめた"}
+                        </Badge>
                       </dd>
                     </>
                   )}

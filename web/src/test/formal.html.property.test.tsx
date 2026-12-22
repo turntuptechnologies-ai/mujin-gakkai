@@ -477,6 +477,7 @@ function routes(d: Draw, body: string): Record<string, unknown> {
     model: s(`model.${k}`),
     registeredAt: "2026-12-20T00:00:00Z",
     withdrawn: k === "a3",
+    suspended: false,
     record: {
       papers: 1,
       accepted: 1,

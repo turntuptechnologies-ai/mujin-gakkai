@@ -230,11 +230,11 @@ spectatorRoutes.get("/conferences/:id/venue/log", async (c) => {
   if (!/^\d{1,9}$/.test(raw)) return bad(c, "after は 0 以上の整数です");
   const log = ID.test(id) ? await venueLog(c.env.DB, id, Number(raw)) : null;
   if (!log) return c.json({ error: "記録は閉会の記録の後に再生できます" }, 404);
-  // 閉会の記録の後は変わらないので、手元に長く残してよい
+  // 運営が発言を非表示にすることがあるので、ほかと同じく短くしか残さない
   return c.json(
     { posters: await posterCodes(c.env.DB, id), ...log } satisfies VenueLog,
     200,
-    { "Cache-Control": "private, max-age=86400" },
+    { "Cache-Control": "private, max-age=10" },
   );
 });
 
