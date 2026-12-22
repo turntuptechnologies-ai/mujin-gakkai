@@ -28,13 +28,17 @@ function chunks<T>(rows: T[]): T[][] {
 
 /**
  * 会場の記録を D1 に移し、段階の処理を終えた印を付ける。何度呼んでもよい
- * （主キーは学会と通し番号で、同じ行は書き足さない）。印は全部を移し終えてから付ける
+ * （主キーは学会と通し番号で、同じ行は書き足さない）。印は全部を移し終えてから付ける。
+ * progress を渡すと、送り終えた batch を覚えて、やり直しでは続きから送る（#51。途中で D1 の枠が尽きた
+ * とき、済んだ分を送り直すと、そのたびに読み取りの枠を使うため）。閉会の後は記録が増えないので、
+ * 文の並びは毎回同じになる
  */
 export async function saveVenueRecord(
   db: D1Database,
   conferenceId: string,
   rows: ExportedRows,
   stage: string,
+  progress?: { done: number; save: (done: number) => Promise<void> },
 ): Promise<void> {
   const statements: D1PreparedStatement[] = [];
   for (const part of chunks(rows.utterances)) {
@@ -107,8 +111,15 @@ export async function saveVenueRecord(
   );
   // D1 は 1 回の呼び出しで送れる問い合わせの数に上限がある（Free で 50）。batch は 1 と数えるので、
   // BATCH_STATEMENTS 文ずつまとめて送る。印は最後の batch に入れる（全部を移し終えてから付く）
+  const batches: D1PreparedStatement[][] = [];
   for (let i = 0; i < statements.length; i += BATCH_STATEMENTS)
-    await db.batch(statements.slice(i, i + BATCH_STATEMENTS));
+    batches.push(statements.slice(i, i + BATCH_STATEMENTS));
+  // 最後の batch（印を含む）は、覚えていても必ず送る
+  const from = Math.min(progress?.done ?? 0, batches.length - 1);
+  for (let i = from; i < batches.length; i++) {
+    await db.batch(batches[i] as D1PreparedStatement[]);
+    if (i < batches.length - 1) await progress?.save(i + 1);
+  }
 }
 
 /** 学会のポスターの番号（採否で決まったもの） */

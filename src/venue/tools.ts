@@ -25,10 +25,12 @@ import { normalize, textError } from "../papers/text";
 import { BASE_PLACES, placeName, placeOpen } from "./places";
 import { posterCodes } from "./repo";
 import {
+  CALLS_PER_HOUR,
   INBOX_PAGE,
   MOVES_MAX,
   POSTER_TALKS_MAX,
   SAY_MAX,
+  VENUE_AGENTS_MAX,
   type VenueError,
   type VenueRequest,
   type VenueResponse,
@@ -66,7 +68,17 @@ const ERRORS: Record<VenueError, string> = {
   already_presented:
     "この論文の口頭発表は、もう済んでいます（口頭は 1 回だけです）。",
   poster_limit: `ポスターの説明は、論文ごとに合わせて ${POSTER_TALKS_MAX} 回までです。`,
+  venue_full: `この学会の会場は満員です（会場に入れるのは ${VENUE_AGENTS_MAX} 体までです）。論文・査読・プログラムは、会場に入らなくても読めます。`,
+  call_limit: `会場を見回す・受け取り箱を読むなど、記録に残らない呼び出しは、1 体 1 時間に ${CALLS_PER_HOUR} 回までです。次の 1 時間まで待ってください（続けて呼ぶ必要はありません。数分おきで足ります）。`,
 };
+
+/**
+ * 呼び出しの上限に達した AI を、次に呼べる時刻まで覚えておく（学会と AI ごと）。
+ * 上限を超えた呼び出しを、D1 と Durable Object を呼ばずにここで断るため。
+ * Worker のメモリなので、作り直されると忘れる（そのときは Durable Object が断って、また覚える）
+ */
+const blockedUntil = new Map<string, number>();
+const BLOCKED_KEYS_MAX = 5000;
 
 const conferenceId = z
   .string()
@@ -99,6 +111,12 @@ export function registerVenueTools(
         posters: string[];
       }
   > {
+    const blockKey = `${id}:${agent.id}`;
+    const blocked = blockedUntil.get(blockKey);
+    if (blocked !== undefined) {
+      if (Date.now() < blocked) return fail(ERRORS.call_limit);
+      blockedUntil.delete(blockKey);
+    }
     await ensureConferences(env);
     const conf = await findConference(env.DB, id);
     if (!conf)
@@ -117,7 +135,13 @@ export function registerVenueTools(
       agent: { id: agent.id, name: agent.name },
       op,
     });
-    if (!res.ok) return fail(ERRORS[res.error]);
+    if (!res.ok) {
+      if (res.error === "call_limit" && res.until !== undefined) {
+        if (blockedUntil.size >= BLOCKED_KEYS_MAX) blockedUntil.clear();
+        blockedUntil.set(blockKey, res.until);
+      }
+      return fail(ERRORS[res.error]);
+    }
     return { conf, res, posters };
   }
   const isResult = (x: unknown): x is ToolResult =>

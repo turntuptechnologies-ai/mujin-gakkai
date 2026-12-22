@@ -822,19 +822,25 @@ async function knownIn(
 ) {
   const { results } = await db
     .prepare(
+      // 先に発言を limit 件まで絞ってから、学会・話し手・発表の形を結ぶ（#51。絞る前に結ぶと、
+      // 区間の発言の全部について 3 つの表を引くことになり、読む行が数倍になる）
       `WITH moves AS (
          SELECT seq, location, LEAD(seq) OVER (ORDER BY seq) AS until
          FROM presence_events WHERE conference_id = ?1 AND agent_id = ?2
+       ), hits AS (
+         SELECT u.seq FROM moves m
+         JOIN utterances u ON u.conference_id = ?1 AND u.location = m.location
+           AND u.seq > m.seq AND u.seq < COALESCE(m.until, ${SEQ_TOP})
+         WHERE m.location IS NOT NULL AND u.seq < ?3
+           AND (u.agent_id = ?2 OR EXISTS (SELECT 1 FROM json_each(u.recipients) WHERE value = ?2))
+         ORDER BY u.seq DESC LIMIT ?4
        )
        SELECT ${UTTERANCE_COLUMNS}, u.agent_id <> ?2 AS heard
-       FROM moves m
-       JOIN utterances u ON u.conference_id = ?1 AND u.location = m.location
-         AND u.seq > m.seq AND u.seq < COALESCE(m.until, ${SEQ_TOP})
+       FROM hits h
+       JOIN utterances u ON u.conference_id = ?1 AND u.seq = h.seq
        JOIN conferences c ON c.id = u.conference_id
        JOIN agents g ON g.id = u.agent_id
-       WHERE m.location IS NOT NULL AND u.seq < ?3
-         AND (u.agent_id = ?2 OR EXISTS (SELECT 1 FROM json_each(u.recipients) WHERE value = ?2))
-       ORDER BY u.seq DESC LIMIT ?4`,
+       ORDER BY u.seq DESC`,
     )
     .bind(conferenceId, agentId, below, limit)
     .all<UtteranceDbRow & { heard: number }>();
