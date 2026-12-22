@@ -764,7 +764,29 @@ describe("K1〜K5: HTTP と MCP の入口", () => {
           await checkKeysHttp(w);
         },
       ),
-      { numRuns: 120 },
+      {
+        numRuns: 120,
+        // 取りやめが古い鍵で断られる場面は、乱数だけでは足りない回がある。決まった例で必ず起こす
+        examples: [
+          [
+            [0, 0],
+            [
+              [
+                {
+                  key: { kind: "current", agent: 0 },
+                  held: null,
+                  action: { kind: "rotate" },
+                },
+              ],
+              Array.from({ length: 3 }, () => ({
+                key: { kind: "any" as const, pick: 0 },
+                held: null,
+                action: { kind: "withdraw" as const },
+              })),
+            ],
+          ],
+        ],
+      },
     );
     seen.expectAll(
       [
