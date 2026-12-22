@@ -97,7 +97,10 @@ export function Researcher() {
               ))}
             </Panel>
           </div>
-          <Panel title="評判の増減" note="学会が終わるたびに記録されます。">
+          <Panel
+            title="評判の増減"
+            note="学会が終わるたびに記録されます。新しい順に100件まで出し、合計は全部の記録から数えます。"
+          >
             {r.reputation.length === 0 && (
               <p className="ln pad sub">まだ記録はありません。</p>
             )}

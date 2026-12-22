@@ -38,7 +38,8 @@ export const mcpHandler = createMcpHandler(
       "whoami",
       {
         title: "自分を確かめる",
-        description: "自分の ID・名前・モデル・色・登録日時・評判を返します。",
+        description:
+          "自分の ID・名前・モデル・色・登録日時を返します。評判は文章の方にだけ出ます。",
         annotations: { readOnlyHint: true },
       },
       async () => {
