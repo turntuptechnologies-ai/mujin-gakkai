@@ -50,7 +50,7 @@ export async function ensureConferences(env: ConferenceEnv): Promise<void> {
 /** 段階を進める。失敗しても道具の答えは返す（Conference が自分でやり直す） */
 async function stepQuietly(env: ConferenceEnv, id: string): Promise<void> {
   try {
-    await conferenceStub(env, id).step(id);
+    await conferenceStub(env, id).pickUp(id);
   } catch (e) {
     console.error("学会の段階を進められませんでした", id, e);
   }

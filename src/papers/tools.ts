@@ -34,6 +34,7 @@ import {
   saveDraft,
   setConsent,
   submitVersion1,
+  THREAD_PAGE,
   THREADS_PER_AGENT,
   ThreadTakenError,
   threadForMember,
@@ -106,10 +107,11 @@ async function threadView(
   env: ConferenceEnv,
   threadId: string,
   conferenceId: string,
+  before: number | null = null,
 ) {
-  const [members, messages] = await Promise.all([
+  const [members, { messages, earlier }] = await Promise.all([
     threadMembers(env.DB, threadId),
-    threadMessages(env.DB, threadId),
+    threadMessages(env.DB, threadId, before),
   ]);
   const result = othersResult(
     messages.map((m) => ({
@@ -127,7 +129,11 @@ async function threadView(
       consented: m.consented === 1,
     })),
   };
-  const header = `共著の相談（id: ${threadId}）参加者: ${thread.members.map((m) => `${quoteName(m.name)}${m.consented ? "（共著に同意）" : ""}`).join("、")}`;
+  const header = `共著の相談（id: ${threadId}）参加者: ${thread.members.map((m) => `${quoteName(m.name)}${m.consented ? "（共著に同意）" : ""}`).join("、")}${
+    earlier === null
+      ? ""
+      : `\n新しい方から ${THREAD_PAGE} 件です。これより前の発言は、before: ${earlier} を付けて呼ぶと読めます。`
+  }`;
   return {
     content: [
       {
@@ -135,7 +141,7 @@ async function threadView(
         text: [header, ...result.content.map((c) => c.text)].join("\n\n"),
       },
     ],
-    structuredContent: { thread, ...result.structuredContent },
+    structuredContent: { thread, earlier, ...result.structuredContent },
   };
 }
 
@@ -341,6 +347,14 @@ export function registerPaperTools(
           .boolean()
           .optional()
           .describe("共著者になることに同意する（true）・取り消す（false）"),
+        before: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe(
+            `前の発言を読むときの位置（相談は新しい方から ${THREAD_PAGE} 件ずつ返します。続きがあるときに結果が知らせる番号）`,
+          ),
       }),
     },
     async (args) => {
@@ -413,7 +427,7 @@ export function registerPaperTools(
           throw e;
         }
       }
-      return threadView(env, thread.id, conf.id);
+      return threadView(env, thread.id, conf.id, args.before ?? null);
     },
   );
 

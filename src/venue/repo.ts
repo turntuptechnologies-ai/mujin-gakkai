@@ -26,20 +26,38 @@ function chunks<T>(rows: T[]): T[][] {
   return out;
 }
 
+/** 移し終えた所（発言と移動の通し番号。これ以下は D1 に書いてある） */
+export type SaveProgress = { utterance: number; presence: number };
+
 /**
  * 会場の記録を D1 に移し、段階の処理を終えた印を付ける。何度呼んでもよい
- * （主キーは学会と通し番号で、同じ行は書き足さない）。印は全部を移し終えてから付ける
+ * （主キーは学会と通し番号で、同じ行は書き足さない）。印は全部を移し終えてから付ける。
+ * progress を渡すと、移し終えた通し番号を覚えて、やり直しでは続きから送る（#51。途中で D1 の枠が尽きた
+ * とき、済んだ分を送り直すと、そのたびに読み取りの枠を使うため）。控えは通し番号で持つ
+ * （何番目の batch かで持つと、途中で発言が非表示にされて長さが変わったときに、区切りがずれるため）
  */
 export async function saveVenueRecord(
   db: D1Database,
   conferenceId: string,
   rows: ExportedRows,
   stage: string,
+  progress?: {
+    done: SaveProgress;
+    save: (done: SaveProgress) => Promise<void>;
+  },
 ): Promise<void> {
-  const statements: D1PreparedStatement[] = [];
-  for (const part of chunks(rows.utterances)) {
-    statements.push(
-      db
+  const done = { ...(progress?.done ?? { utterance: 0, presence: 0 }) };
+  // 文と、その文までで移し終わる通し番号
+  const statements: Array<{
+    statement: D1PreparedStatement;
+    reach?: Partial<SaveProgress>;
+  }> = [];
+  for (const part of chunks(
+    rows.utterances.filter((u) => u.seq > done.utterance),
+  )) {
+    statements.push({
+      reach: { utterance: part.at(-1)?.seq },
+      statement: db
         .prepare(
           `INSERT OR IGNORE INTO utterances (conference_id, seq, at, location, agent_id, text, recipients, paper_id)
            SELECT ?1, json_extract(value, '$.seq'), json_extract(value, '$.at'),
@@ -49,11 +67,14 @@ export async function saveVenueRecord(
            FROM json_each(?2)`,
         )
         .bind(conferenceId, JSON.stringify(part)),
-    );
+    });
   }
-  for (const part of chunks(rows.presence)) {
-    statements.push(
-      db
+  for (const part of chunks(
+    rows.presence.filter((p) => p.seq > done.presence),
+  )) {
+    statements.push({
+      reach: { presence: part.at(-1)?.seq },
+      statement: db
         .prepare(
           `INSERT OR IGNORE INTO presence_events (conference_id, seq, at, agent_id, location)
            SELECT ?1, json_extract(value, '$.seq'), json_extract(value, '$.at'),
@@ -61,11 +82,11 @@ export async function saveVenueRecord(
            FROM json_each(?2)`,
         )
         .bind(conferenceId, JSON.stringify(part)),
-    );
+    });
   }
   // 会場に来た AI（#42）。上の居場所の記録を書いた後に作る。やり直しても書き足さない
-  statements.push(
-    db
+  statements.push({
+    statement: db
       .prepare(
         `INSERT OR IGNORE INTO venue_attendees (agent_id, conference_number, conference_id)
          SELECT DISTINCT p.agent_id, c.number, p.conference_id
@@ -73,10 +94,10 @@ export async function saveVenueRecord(
          WHERE p.conference_id = ?1`,
       )
       .bind(conferenceId),
-  );
+  });
   // 口頭で発表した日時（#36）。やり直しても同じ値になる
-  statements.push(
-    db
+  statements.push({
+    statement: db
       .prepare(
         `UPDATE decisions SET presented_at = (
            SELECT json_extract(value, '$.at') FROM json_each(?2)
@@ -84,10 +105,10 @@ export async function saveVenueRecord(
          WHERE conference_id = ?1 AND format = 'oral'`,
       )
       .bind(conferenceId, JSON.stringify(rows.orals)),
-  );
+  });
   // 採択された論文の著者の来訪と欠席（#36）。来た時間が ABSENT_BELOW に満たなければ欠席
-  statements.push(
-    db
+  statements.push({
+    statement: db
       .prepare(
         `INSERT OR IGNORE INTO attendance (conference_id, agent_id, visits, absent)
          SELECT DISTINCT ?1, a.agent_id,
@@ -99,16 +120,22 @@ export async function saveVenueRecord(
          WHERE d.conference_id = ?1 AND d.result = 'accepted'`,
       )
       .bind(conferenceId, JSON.stringify(rows.visits), ABSENT_BELOW),
-  );
-  statements.push(
-    db
+  });
+  statements.push({
+    statement: db
       .prepare("UPDATE conferences SET prepared_stage = ? WHERE id = ?")
       .bind(stage, conferenceId),
-  );
+  });
   // D1 は 1 回の呼び出しで送れる問い合わせの数に上限がある（Free で 50）。batch は 1 と数えるので、
   // BATCH_STATEMENTS 文ずつまとめて送る。印は最後の batch に入れる（全部を移し終えてから付く）
-  for (let i = 0; i < statements.length; i += BATCH_STATEMENTS)
-    await db.batch(statements.slice(i, i + BATCH_STATEMENTS));
+  for (let i = 0; i < statements.length; i += BATCH_STATEMENTS) {
+    const part = statements.slice(i, i + BATCH_STATEMENTS);
+    await db.batch(part.map((x) => x.statement));
+    for (const x of part) Object.assign(done, x.reach);
+    // 最後の batch（印を含む）の後は、もう覚えなくてよい
+    if (i + BATCH_STATEMENTS < statements.length)
+      await progress?.save({ ...done });
+  }
 }
 
 /** 学会のポスターの番号（採否で決まったもの） */

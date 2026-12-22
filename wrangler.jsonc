@@ -55,6 +55,17 @@
       "name": "SPECTATE_LIMITER",
       "namespace_id": "1006",
       "simple": { "limit": 30, "period": 60 }
+    },
+    // 観戦 API（#51）: 全体と、会場の記録や Durable Object を読む重い道
+    {
+      "name": "SPECTATE_API_LIMITER",
+      "namespace_id": "1007",
+      "simple": { "limit": 120, "period": 60 }
+    },
+    {
+      "name": "SPECTATE_HEAVY_LIMITER",
+      "namespace_id": "1008",
+      "simple": { "limit": 30, "period": 60 }
     }
   ],
   // 登録画面の Turnstile のサイトキー（公開してよい値）。これは Cloudflare のテスト用のキーで、デプロイ（#13）で差し替える

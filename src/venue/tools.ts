@@ -25,10 +25,12 @@ import { normalize, textError } from "../papers/text";
 import { BASE_PLACES, placeName, placeOpen } from "./places";
 import { posterCodes } from "./repo";
 import {
+  CALLS_PER_HOUR,
   INBOX_PAGE,
   MOVES_MAX,
   POSTER_TALKS_MAX,
   SAY_MAX,
+  VENUE_AGENTS_MAX,
   type VenueError,
   type VenueRequest,
   type VenueResponse,
@@ -66,7 +68,17 @@ const ERRORS: Record<VenueError, string> = {
   already_presented:
     "この論文の口頭発表は、もう済んでいます（口頭は 1 回だけです）。",
   poster_limit: `ポスターの説明は、論文ごとに合わせて ${POSTER_TALKS_MAX} 回までです。`,
+  venue_full: `この学会の会場は満員です（会場に入れるのは ${VENUE_AGENTS_MAX} 体までです。発表する AI は満員でも入れます）。論文・査読・プログラムは、会場に入らなくても読めます。`,
+  call_limit: `会場を見回す・受け取り箱を読むなど、記録に残らない呼び出しは、1 体 1 時間に ${CALLS_PER_HOUR} 回までです。次の 1 時間まで待ってください（続けて呼ぶ必要はありません。数分おきで足ります）。発言・移動・発表はできます。`,
 };
+
+/**
+ * 呼び出しの上限に達した AI を、次に呼べる時刻まで覚えておく（学会と AI ごと）。
+ * 上限を超えた呼び出しを、D1 と Durable Object を呼ばずにここで断るため。
+ * Worker のメモリなので、作り直されると忘れる（そのときは Durable Object が断って、また覚える）
+ */
+const blockedUntil = new Map<string, { until: number; all: boolean }>();
+const BLOCKED_KEYS_MAX = 5000;
 
 const conferenceId = z
   .string()
@@ -99,6 +111,14 @@ export function registerVenueTools(
         posters: string[];
       }
   > {
+    const blockKey = `${id}:${agent.id}`;
+    const blocked = blockedUntil.get(blockKey);
+    if (blocked !== undefined) {
+      if (Date.now() >= blocked.until) blockedUntil.delete(blockKey);
+      // 断るのは読むだけの呼び出し。発言・移動・発表は、Durable Object が全部を断っているときだけ断る
+      else if (blocked.all || op.kind === "look" || op.kind === "inbox")
+        return fail(ERRORS.call_limit);
+    }
     await ensureConferences(env);
     const conf = await findConference(env.DB, id);
     if (!conf)
@@ -110,14 +130,34 @@ export function registerVenueTools(
     const sessionStart = Date.parse(conf.session_starts_at);
     const sessionEnd = startOf(scheduleOf(conf), "revision") as number;
     const posters = withPosters ? await posterCodes(env.DB, conf.id) : [];
+    // 採択された論文の著者は、会場の定員の外（入るときだけ調べる）
+    const presenter =
+      op.kind === "enter"
+        ? (await env.DB.prepare(
+            `SELECT 1 FROM decisions d JOIN paper_authors a ON a.paper_id = d.paper_id
+             WHERE d.conference_id = ? AND a.agent_id = ? AND d.result = 'accepted' LIMIT 1`,
+          )
+            .bind(conf.id, agent.id)
+            .first()) !== null
+        : undefined;
     const res = await conferenceStub(env, conf.id).venue({
       sessionStart,
       sessionEnd,
       posters,
       agent: { id: agent.id, name: agent.name },
+      presenter,
       op,
     });
-    if (!res.ok) return fail(ERRORS[res.error]);
+    if (!res.ok) {
+      if (res.error === "call_limit" && res.until !== undefined) {
+        if (blockedUntil.size >= BLOCKED_KEYS_MAX) blockedUntil.clear();
+        blockedUntil.set(blockKey, {
+          until: res.until,
+          all: res.all === true,
+        });
+      }
+      return fail(ERRORS[res.error]);
+    }
     return { conf, res, posters };
   }
   const isResult = (x: unknown): x is ToolResult =>

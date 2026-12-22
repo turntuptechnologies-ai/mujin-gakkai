@@ -11,8 +11,9 @@ import {
 } from "../reviews/assign";
 import { assignmentInput, saveAssignments } from "../reviews/repo";
 import type { VenueMessage } from "../spectator/types";
-import { saveVenueRecord } from "../venue/repo";
+import { type SaveProgress, saveVenueRecord } from "../venue/repo";
 import {
+  type CallBudget,
   closeVenue,
   ensureVenueSchema,
   exportVenue,
@@ -41,6 +42,9 @@ import { nextStageOf, type Stage, stageStarts, startOf } from "./schedule";
 
 /** 段階を進めるのに失敗したとき、自分でやり直すまでの間（上限なくやり直す） */
 export const RETRY_MS = 60 * 1000;
+/** やり直しの間隔の上限（失敗が続くと、ここまで延ばす） */
+export const RETRY_MAX_MS = 60 * 60 * 1000;
+type Retry = { failures: number; at: number };
 
 /** 1 つの学会の会場を同時に見られる観客の数（DO が送る手間を抑えるため） */
 export const SPECTATORS_MAX = 500;
@@ -50,6 +54,9 @@ export const SPECTATORS_PER_CLIENT = 5;
 export const SPECTATOR_KEY_HEADER = "X-Spectator-Key";
 
 export class Conference extends DurableObject<Env> {
+  /** 会場の呼び出しの数（1 体 1 時間。#51）。メモリに持ち、控えは handleVenue が SQLite に書く */
+  private readonly calls: CallBudget = new Map();
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ensureVenueSchema(ctx.storage.sql);
@@ -69,7 +76,7 @@ export class Conference extends DurableObject<Env> {
     // 観客がいるときだけ、この呼び出しで書いた行を後で読む（呼び出しは同期なので、間に別の書き込みは入らない）
     const before = watching ? maxSeq(sql) : 0;
     const res = this.ctx.storage.transactionSync(() =>
-      handleVenue(sql, req, Date.now()),
+      handleVenue(sql, req, Date.now(), this.calls),
     );
     if (watching)
       for (const event of eventsAfter(sql, before))
@@ -137,7 +144,12 @@ export class Conference extends DurableObject<Env> {
   }
 
   /** 会場の中の名前をそろえ、leave なら会場から出す（運営の停止のとき）。閉会の後は何もしない（記録は変えない） */
-  syncAgent(agentId: string, name: string, leave: boolean): void {
+  syncAgent(
+    agentId: string,
+    name: string,
+    leave: boolean,
+    freeSeat = false,
+  ): void {
     const sql = this.ctx.storage.sql;
     if (isClosed(sql)) return;
     const before = maxSeq(sql);
@@ -148,6 +160,12 @@ export class Conference extends DurableObject<Env> {
         agentId,
       );
       if (!leave) return;
+      // 運営が停止した AI の席は空ける（定員に数えない）
+      if (freeSeat)
+        sql.exec(
+          "UPDATE venue_agents SET gone = 1 WHERE agent_id = ?",
+          agentId,
+        );
       const left = sql
         .exec(
           "UPDATE venue_agents SET location = NULL WHERE agent_id = ? AND location IS NOT NULL RETURNING agent_id",
@@ -216,21 +234,38 @@ export class Conference extends DurableObject<Env> {
   /**
    * 段階を、今の時刻まで 1 つずつ順に進め、次の段階の始まりにアラームを置く。
    * 何度呼んでもよい。遅れて呼ばれても段階を飛ばさない（M4 以降は段階ごとの処理をここに足す）。
-   * 失敗したら RETRY_MS 後にアラームを置き直してから、誤りを投げる
+   * 失敗したらアラームを置き直してから、誤りを投げる。やり直しの間隔は、失敗が続くたびに
+   * RETRY_MS から倍にして RETRY_MAX_MS まで延ばす（D1 の枠が尽きた日に、やり直しで枠を使い続けないため。#51）。
+   * 道具や観戦 API からの拾い直しは pickUp を呼ぶ（間隔の途中なら何もしない）
    */
-  async step(id: string): Promise<void> {
+  async step(id: string, onlyIfDue = false): Promise<void> {
     // blockConcurrencyWhile の中で投げると DO が作り直され、置き直したアラームが残らないので、
     // 中では誤りを返し、外で投げる
     const error = await this.ctx.blockConcurrencyWhile(async () => {
+      const retry = await this.ctx.storage.get<Retry>("retry");
+      if (retry && onlyIfDue && Date.now() < retry.at) return null;
       try {
         await this.advance(id);
+        if (retry) await this.ctx.storage.delete("retry");
         return null;
       } catch (e) {
-        await this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
+        const failures = (retry?.failures ?? 0) + 1;
+        const at =
+          Date.now() + Math.min(RETRY_MS * 2 ** (failures - 1), RETRY_MAX_MS);
+        await this.ctx.storage.setAlarm(at);
+        await this.ctx.storage.put<Retry>("retry", { failures, at });
         return e;
       }
     });
     if (error) throw error;
+  }
+
+  /**
+   * 遅れている段階を拾い直す（道具や観戦 API が呼ぶ）。前の失敗からのやり直しの間隔の途中なら、
+   * 何もせずに返す（閉会の移し替えが失敗している間、表示のたびに重い処理を繰り返さないため。#51）
+   */
+  pickUp(id: string): Promise<void> {
+    return this.step(id, true);
   }
 
   async alarm(): Promise<void> {
@@ -300,6 +335,13 @@ export class Conference extends DurableObject<Env> {
         row.id,
         exportVenue(this.ctx.storage.sql),
         stage,
+        {
+          done: (await this.ctx.storage.get<SaveProgress>("saved")) ?? {
+            utterance: 0,
+            presence: 0,
+          },
+          save: (done) => this.ctx.storage.put("saved", done),
+        },
       );
       return;
     }

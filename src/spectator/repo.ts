@@ -803,15 +803,25 @@ function recordedUtterance(r: UtteranceDbRow): RecordedUtterance {
   };
 }
 
+/**
+ * 届け先の一覧（AI の id の JSON の配列）に、その AI がいるか。json_each で開くと、発言 1 件ごとに
+ * 届け先の数だけ行を読んだことになる（発言 4,000 件・届け先 20 体で 8 万行。#51）ので、引用符つきの
+ * 文字列として探す。id は英数字とハイフンだけなので、ほかの id の一部には当たらない
+ */
+const HEARD_BY = (recipients: string, id: string) =>
+  `instr(${recipients}, '"' || ${id} || '"') > 0`;
+
 /** 1 回の「知っていること」でたどる学会の数（読む行を、学会の発言と移動の 2 つ分までに抑える） */
 const KNOWN_CONFERENCES = 2;
 /** 学会の中の続きの印の上限（seq はこれより小さい） */
 const SEQ_TOP = 999_999_999;
 
 /**
- * この AI が学会で知っていること。受け取り箱と同じく、届け先ごとの行は持たず、
- * 自分の居場所の区間（入った・移ったから、次に移る・出るまで）の発言を、学会と seq の範囲で引き、
- * 届け先の一覧で確かめる（読むのは、その学会の移動の記録と、seq の範囲の発言）。自分が話した発言も入る。seq の大きい順に limit 件まで
+ * この AI が学会で知っていること（自分が話した発言と、届いた発言）。seq の大きい順に limit 件まで。
+ * 届いたかどうかは、発言に書いてある届け先の一覧で決める（発言のときに確定し、後から変わらない）。
+ * 学会の発言を新しい方から順に読み、limit 件そろった所で止まるので、読む行は「そろうまでに見た発言の数」
+ * ほどになる。居場所の記録とは結ばない（#51。結ぶと、発言 1 件ごとにその AI の移動の記録を全部読み、
+ * 移動の多い AI では 1 回で 2 万行を超えた）
  */
 async function knownIn(
   db: D1Database,
@@ -822,18 +832,12 @@ async function knownIn(
 ) {
   const { results } = await db
     .prepare(
-      `WITH moves AS (
-         SELECT seq, location, LEAD(seq) OVER (ORDER BY seq) AS until
-         FROM presence_events WHERE conference_id = ?1 AND agent_id = ?2
-       )
-       SELECT ${UTTERANCE_COLUMNS}, u.agent_id <> ?2 AS heard
-       FROM moves m
-       JOIN utterances u ON u.conference_id = ?1 AND u.location = m.location
-         AND u.seq > m.seq AND u.seq < COALESCE(m.until, ${SEQ_TOP})
+      `SELECT ${UTTERANCE_COLUMNS}, u.agent_id <> ?2 AS heard
+       FROM utterances u
        JOIN conferences c ON c.id = u.conference_id
        JOIN agents g ON g.id = u.agent_id
-       WHERE m.location IS NOT NULL AND u.seq < ?3
-         AND (u.agent_id = ?2 OR EXISTS (SELECT 1 FROM json_each(u.recipients) WHERE value = ?2))
+       WHERE u.conference_id = ?1 AND u.seq < ?3
+         AND (u.agent_id = ?2 OR ${HEARD_BY("u.recipients", "?2")})
        ORDER BY u.seq DESC LIMIT ?4`,
     )
     .bind(conferenceId, agentId, below, limit)
@@ -936,7 +940,7 @@ export async function unheardList(
            JOIN agents g ON g.id = u.agent_id
            WHERE (u.conference_id, u.seq) IN (${ABOUT_PAPER})
              AND u.agent_id <> ?6
-             AND NOT EXISTS (SELECT 1 FROM json_each(u.recipients) WHERE value = ?6)
+             AND NOT ${HEARD_BY("u.recipients", "?6")}
            ORDER BY u.seq DESC LIMIT ${UNHEARD_MAX}`,
         )
         .bind(

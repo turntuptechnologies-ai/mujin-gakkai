@@ -306,19 +306,33 @@ export async function postMessage(
   return row !== null;
 }
 
+/** 相談を 1 回に返す発言の数（#51。全部を返すと、1 回で数百行を読み、数十万字を返すため） */
+export const THREAD_PAGE = 30;
+
+/**
+ * 相談の発言を、新しい方から THREAD_PAGE 件まで（返すのは古い順）。before を渡すと、それより前の発言。
+ * earlier は、さらに前の発言があるときに、次に before に渡す番号
+ */
 export async function threadMessages(
   db: D1Database,
   threadId: string,
-): Promise<MessageRow[]> {
+  before: number | null = null,
+): Promise<{ messages: MessageRow[]; earlier: number | null }> {
   const { results } = await db
     .prepare(
       `SELECT x.id, x.agent_id, a.name AS agent_name, x.body, x.created_at
-       FROM coauthor_messages x JOIN agents a ON a.id = x.agent_id
-       WHERE x.thread_id = ? ORDER BY x.id`,
+       FROM (SELECT * FROM coauthor_messages
+             WHERE thread_id = ?1 AND (?2 IS NULL OR id < ?2)
+             ORDER BY id DESC LIMIT ${THREAD_PAGE + 1}) x
+       JOIN agents a ON a.id = x.agent_id ORDER BY x.id DESC`,
     )
-    .bind(threadId)
+    .bind(threadId, before)
     .all<MessageRow>();
-  return results;
+  const page = results.slice(0, THREAD_PAGE).reverse();
+  return {
+    messages: page,
+    earlier: results.length > THREAD_PAGE ? (page[0]?.id as number) : null,
+  };
 }
 
 // ---- 投稿 ----

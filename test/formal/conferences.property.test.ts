@@ -11,7 +11,8 @@
 //      テーマ = THEMES[number % THEMES.length]。改訂より前には無い（下の障害を入れた場合を除く）
 //    - 障害: ある段階へ進める UPDATE を、1 回の呼び出しの間だけ D1 のトリガー（RAISE）で失敗させる
 //      （D1 の一時的な誤りの代わり）。失敗しても段階は戻らず飛ばさず（失敗させた段階の手前まで進む）、
-//      step は誤りを投げ、alarm() は投げず、アラームは失敗した時刻 + RETRY_MS に置き直され、
+//      step は誤りを投げ、alarm() は投げず、アラームは失敗した時刻 + RETRY_MS × 2^(続けて失敗した回数 − 1)
+//      （RETRY_MAX_MS まで。#51）に置き直され、
 //      next_step_at は書き換わらない。失敗を外せば、次の step（やり直しのアラーム）で今の時刻の段階に
 //      追いつき、上の性質が成り立ち、次の回は 1 つのまま（openNext の冪等性）
 //    守っているコード: src/conferences/durable.ts の Conference.step（blockConcurrencyWhile と、失敗時の
@@ -43,7 +44,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RETRY_MS } from "../../src/conferences/durable";
+import { RETRY_MAX_MS, RETRY_MS } from "../../src/conferences/durable";
 import { stageGate } from "../../src/conferences/gate";
 import {
   advanceStage,
@@ -345,8 +346,12 @@ async function runOps(
   let childChecked = false;
   const sessionEnd = (s[5] as number) + DAY;
 
+  // 続けて失敗した回数（成功すると 0 に戻る。やり直しの間隔は失敗のたびに倍になる。#51）
+  let fails = 0;
+
   // 1 段階ずつ進めるモデル（障害なし）
   const stepModel = (t: number) => {
+    fails = 0;
     const target = modelStageAt(s, t);
     if (idx(target) > idx(expected)) expected = target;
     alarmModel = modelNextStart(s, expected);
@@ -408,16 +413,18 @@ async function runOps(
       );
       if (hits) {
         // 失敗させた段階の手前までは進んでいる。改訂へ進む UPDATE なら openNext は済んでいる。
-        // アラームは RETRY_MS 後に置き直され、next_step_at は書かれない
+        // アラームは RETRY_MS（続けて失敗するたびに倍、RETRY_MAX_MS まで）後に置き直され、next_step_at は書かれない
         expected = ORDER[idx(op.stage) - 1] as Stage;
-        alarmModel = t + RETRY_MS;
+        fails += 1;
+        alarmModel = t + Math.min(RETRY_MS * 2 ** (fails - 1), RETRY_MAX_MS);
         if (op.stage === "revision") childMayExist = true;
         expect(await stageInDb(id), "失敗しても段階は戻らず、手前まで").toBe(
           expected,
         );
-        expect(await alarmOf(id), "失敗したら RETRY_MS 後にアラーム").toBe(
-          alarmModel,
-        );
+        expect(
+          await alarmOf(id),
+          "失敗したら RETRY_MS × 2^(続けて失敗した回数 − 1) 後にアラーム",
+        ).toBe(alarmModel);
         if (op.retry) {
           // 失敗を外した後のやり直しのアラームで、今の時刻の段階に追いつく
           expect(await runDurableObjectAlarm(stub(id))).toBe(true);

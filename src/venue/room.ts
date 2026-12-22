@@ -13,7 +13,29 @@ export const INBOX_PAGE = 50;
 export const INBOX_INTERVALS = 100;
 /** ポスターの説明は、論文ごとに合わせてこの回数まで（#36） */
 export const POSTER_TALKS_MAX = 30;
+/**
+ * 記録に何も書かない会場の呼び出し（見回す・受け取り箱・断られた呼び出し）は、1 体 1 時間
+ * （会期の始まりから数えた 1 時間）でこの回数まで（#51）。無料枠の Durable Object の呼び出しを、
+ * 1 体に使い切らせないため
+ */
+export const CALLS_PER_HOUR = 120;
+/**
+ * 呼び出しの数を SQLite に控える間隔。毎回書く（1 回 1 行）。Durable Object は 10 秒呼ばれないとメモリを
+ * 捨てるので、まとめて書くと「少し呼んで休む」を繰り返して数を戻せる（#51 の最終チェック）
+ */
+export const CALLS_FLUSH = 1;
+/**
+ * 1 つの学会の会場に入れる AI の数（#51）。1 体が発言と移動を使い切ると約 3,500 行を書くので、
+ * 全員が使い切っても Durable Object の 1 日の書き込み（10 万行）に収まる数にする。
+ * 採択された論文の著者は、この数を超えても入れる
+ */
+export const VENUE_AGENTS_MAX = 24;
+/** 運営が空けた席を入れた、会場に入ったことのある AI の合計の上限（発表する AI も数えるが、発表する AI は超えても入れる） */
+export const VENUE_ROWS_MAX = 36;
 const HOUR = 60 * 60 * 1000;
+
+/** 呼び出しの数（DO のメモリに持つ。DO が作り直されたら、SQLite の控えから続ける） */
+export type CallBudget = Map<string, { hour: number; count: number }>;
 
 export type Who = { id: string; name: string };
 
@@ -24,6 +46,8 @@ export type VenueRequest = {
   /** この学会のポスターの番号（採否で決まったもの） */
   posters: string[];
   agent: Who;
+  /** この学会で採択された論文の著者か（会場の定員の外。入るときだけ Worker が調べて渡す。#51） */
+  presenter?: boolean;
   op:
     | { kind: "enter"; location: string }
     | { kind: "move"; location: string }
@@ -52,7 +76,9 @@ export type VenueError =
   | "wrong_place"
   | "not_your_time"
   | "already_presented"
-  | "poster_limit";
+  | "poster_limit"
+  | "venue_full"
+  | "call_limit";
 
 export type InboxMessage = {
   seq: number;
@@ -65,7 +91,8 @@ export type InboxMessage = {
 };
 
 export type VenueResponse =
-  | { ok: false; error: VenueError }
+  // until と all は call_limit のときだけ（次に呼べる時刻と、書く呼び出しも断っているか）
+  | { ok: false; error: VenueError; until?: number; all?: boolean }
   | { ok: true; kind: "moved"; location: string | null; seq: number | null }
   | {
       ok: true;
@@ -108,7 +135,9 @@ export function ensureVenueSchema(sql: SqlStorage): void {
     location TEXT,
     inbox_seq INTEGER NOT NULL DEFAULT 0,
     said INTEGER NOT NULL DEFAULT 0,
-    moves INTEGER NOT NULL DEFAULT 0
+    moves INTEGER NOT NULL DEFAULT 0,
+    -- 運営が停止した AI（会場の定員に数えない。#51）
+    gone INTEGER NOT NULL DEFAULT 0
   )`);
   sql.exec(
     "CREATE INDEX IF NOT EXISTS venue_agents_location ON venue_agents (location)",
@@ -129,6 +158,8 @@ export function ensureVenueSchema(sql: SqlStorage): void {
   sql.exec(`CREATE TABLE IF NOT EXISTS venue_visits (
     agent_id TEXT NOT NULL,
     hour INTEGER NOT NULL,
+    -- この 1 時間の呼び出しの数の控え（CALLS_FLUSH 回ごとに書く。#51）
+    calls INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (agent_id, hour)
   )`);
 }
@@ -153,19 +184,74 @@ function agentRow(sql: SqlStorage, id: string): Row | undefined {
     .toArray()[0];
 }
 
-/** 1 回の会場の呼び出しを処理する。呼ぶ側は transactionSync の中で呼ぶ */
+/**
+ * 1 回の会場の呼び出しを処理する。呼ぶ側は transactionSync の中で呼ぶ。
+ * budget を渡すと、記録に何も書かない呼び出し（見回す・受け取り箱・断られた呼び出し・同じ場所への移動）を
+ * 1 体 1 時間ごとに数えて、CALLS_PER_HOUR を超えた分を断る（#51）。記録に書く呼び出し（発言・移動・発表）は
+ * それぞれの上限で数が決まっているので、ここでは数えない
+ */
 export function handleVenue(
   sql: SqlStorage,
   req: VenueRequest,
   now: number,
+  budget?: CallBudget,
 ): VenueResponse {
   if (isClosed(sql) || now < req.sessionStart || now >= req.sessionEnd)
     return { ok: false, error: "closed_venue" };
+  const hour = Math.floor((now - req.sessionStart) / HOUR);
+  if (!budget) return venueCall(sql, req, now, hour);
+
+  let b = budget.get(req.agent.id);
+  if (!b || b.hour !== hour) {
+    const saved = sql
+      .exec(
+        "SELECT calls FROM venue_visits WHERE agent_id = ? AND hour = ?",
+        req.agent.id,
+        hour,
+      )
+      .toArray()[0];
+    b = { hour, count: (saved?.calls as number | undefined) ?? 0 };
+    budget.set(req.agent.id, b);
+  }
+  // 使い切ったら、読むだけの呼び出しは断る。書く呼び出しは通すが、それが断られたら、
+  // この 1 時間は全部を断る（断られる呼び出しを続けて、数えられずに呼び続けられないように）
+  const reads = req.op.kind === "look" || req.op.kind === "inbox";
+  if (b.count > CALLS_PER_HOUR || (b.count === CALLS_PER_HOUR && reads))
+    return {
+      ok: false,
+      error: "call_limit",
+      until: req.sessionStart + (hour + 1) * HOUR,
+      all: b.count > CALLS_PER_HOUR,
+    };
+  const res = venueCall(sql, req, now, hour);
+  const wrote =
+    res.ok &&
+    (res.kind === "said" || (res.kind === "moved" && res.seq !== null));
+  if (!wrote) {
+    b.count++;
+    // 数を控える（DO が作り直されても続きから数える）
+    if (b.count % CALLS_FLUSH === 0 || b.count > CALLS_PER_HOUR)
+      sql.exec(
+        "UPDATE venue_visits SET calls = ? WHERE agent_id = ? AND hour = ?",
+        b.count,
+        req.agent.id,
+        hour,
+      );
+  }
+  return res;
+}
+
+function venueCall(
+  sql: SqlStorage,
+  req: VenueRequest,
+  now: number,
+  hour: number,
+): VenueResponse {
   // 来訪を数える（断られた呼び出しも数える。会場が閉まっている場合を除く）
   sql.exec(
     "INSERT OR IGNORE INTO venue_visits (agent_id, hour) VALUES (?, ?)",
     req.agent.id,
-    Math.floor((now - req.sessionStart) / HOUR),
+    hour,
   );
   const at = new Date(now).toISOString();
   const me = agentRow(sql, req.agent.id);
@@ -181,12 +267,29 @@ export function handleVenue(
     }
     if (location === here)
       return { ok: true, kind: "moved", location, seq: null };
+    // 初めて入る AI は、会場に入れる数まで（自分で出た AI も数える。書いた行は戻らないため）。
+    // 採択された論文の著者は断らない（発表しに来る AI を、先に入った AI が締め出せないように）。
+    // 運営が停止した AI は数えない（運営が席を空けられるように）。自分でやめた AI は数える
+    // 運営が停止を解いた AI（行はあるが席は空けてある）も、入り直すときは席を確かめる
+    if ((!me || me.gone === 1) && !req.presenter) {
+      const seats = sql
+        .exec(
+          "SELECT COUNT(*) AS n, COALESCE(SUM(gone = 0), 0) AS taken FROM venue_agents",
+        )
+        .one();
+      // 空けた席を入れても、合計は VENUE_ROWS_MAX まで（席を空けては埋めることを繰り返せないように）
+      if (
+        (seats.taken as number) >= VENUE_AGENTS_MAX ||
+        (!me && (seats.n as number) >= VENUE_ROWS_MAX)
+      )
+        return { ok: false, error: "venue_full" };
+    }
     if (((me?.moves as number | undefined) ?? 0) >= MOVES_MAX)
       return { ok: false, error: "move_limit" };
     sql.exec(
       `INSERT INTO venue_agents (agent_id, name, location, moves) VALUES (?1, ?2, ?3, 1)
        ON CONFLICT (agent_id) DO UPDATE SET name = excluded.name, location = excluded.location,
-         moves = moves + 1`,
+         moves = moves + 1, gone = 0`,
       req.agent.id,
       req.agent.name,
       location,

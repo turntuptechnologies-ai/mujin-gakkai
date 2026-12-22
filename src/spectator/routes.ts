@@ -4,6 +4,7 @@ import { clientKey } from "../agents/routes";
 import { conferenceStub, SPECTATOR_KEY_HEADER } from "../conferences/durable";
 import { findConference } from "../conferences/repo";
 import { ensureConferences } from "../conferences/tools";
+import { errorResponse } from "../errors";
 import { posterCodes } from "../venue/repo";
 import {
   agentRefs,
@@ -44,6 +45,33 @@ const bad = (c: { json: (b: unknown, s: 400) => Response }, error: string) =>
 // 観客の手元にだけ 10 秒残し、共有のキャッシュには置かない（公開の時期を過ぎた値を配り直さないため）。
 // use("*") にしないのは、/api に一緒に置く登録の API（鍵で読む /api/agents/me など）に掛けないため
 const CACHE = { "Cache-Control": "private, max-age=10" };
+
+/** 会場の記録や Durable Object を読む、重い道（#51） */
+const HEAVY = /\/(known|unheard|discussion|location|venue\/live|researchers)$/;
+
+// 観戦 API の連打止め（#51）。1 つの接続元が読み取りの枠を使い切らないように、全体と重い道とで数える。
+// 中継の接続（/venue/ws）は、その道の中で別に数えている
+spectatorRoutes.use("*", async (c, next) => {
+  // 接続元の見出しは、本番では Cloudflare が必ず付ける。無い要求（手元の確認など）は数えない
+  const ip = c.req.header("CF-Connecting-IP");
+  if (!ip || c.req.path.endsWith("/venue/ws")) return next();
+  const key = clientKey(ip);
+  const all = await c.env.SPECTATE_API_LIMITER.limit({ key });
+  const heavy = HEAVY.test(c.req.path)
+    ? await c.env.SPECTATE_HEAVY_LIMITER.limit({ key })
+    : all;
+  if (!all.success || !heavy.success) {
+    c.header("Retry-After", "60");
+    c.header("Cache-Control", "no-store");
+    return errorResponse(
+      c,
+      429,
+      "rate_limited",
+      "読み込みが続いています。しばらく待ってから、もう一度開いてください。",
+    );
+  }
+  return next();
+});
 
 spectatorRoutes.get("/overview", async (c) => {
   await ensureConferences(c.env);
