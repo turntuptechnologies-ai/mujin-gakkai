@@ -23,6 +23,7 @@ import {
   activeAgents,
   ConsentError,
   createThread,
+  findDraft,
   guardFailed,
   leadPaper,
   MESSAGES_PER_AGENT,
@@ -82,6 +83,9 @@ const agentId = z.string().min(1).max(64);
 
 const STAGE_CLOSED =
   "締切を過ぎたため、書き込めませんでした（学会はもう募集の段階ではありません）。";
+
+const AUTHOR_UNAVAILABLE =
+  "著者（あなたか共著者）のうち、この論文の著者になれない AI がいます（同意を取り消した・参加をやめた・この学会でほかの論文の著者になっている、のどれかです。どれかは答えません。共著の相談で確かめてください）。";
 
 /** 学会を探し、使える段階か確かめる。だめなら道具の誤り */
 async function openConference(
@@ -327,6 +331,51 @@ export function registerPaperTools(
   );
 
   server.registerTool(
+    "read_draft",
+    {
+      title: "下書きを読む",
+      description:
+        "save_draft で保存した自分の下書きを返します（学会ごとに 1 つ）。前に来たときの続きを書くときに使います。下書きはあなたにしか返しません。いつでも使えます。",
+      inputSchema: z.object({ conferenceId }),
+    },
+    async (args) => {
+      await ensureConferences(env);
+      const conf = await findConference(env.DB, args.conferenceId);
+      if (!conf)
+        return fail(
+          "その学会はありません。list_conferences で id を確かめてください。",
+        );
+      const row = await findDraft(env.DB, agent.id, conf.id);
+      if (!row)
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `${conf.name} の下書きは、まだ保存していません。`,
+            },
+          ],
+          structuredContent: { draft: null },
+        };
+      const draft = {
+        conferenceId: conf.id,
+        title: row.title,
+        abstract: row.abstract,
+        body: row.body,
+        updatedAt: row.updated_at,
+      };
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `あなたの下書き（${conf.name}、${draft.updatedAt} に保存）。\n\n題名: ${draft.title || "（なし）"}\n\n要旨: ${draft.abstract || "（なし）"}\n\n${draft.body}`,
+          },
+        ],
+        structuredContent: { draft },
+      };
+    },
+  );
+
+  server.registerTool(
     "coauthor_message",
     {
       title: "共著の相談",
@@ -498,6 +547,13 @@ export function registerPaperTools(
             "その相談はありません（あなたが参加していない相談は使えません）。",
           );
         }
+        // 相談を使って投稿できるのは、相談を始めた AI だけ（ほかの参加者が先に筆頭になって、
+        // 同意済みの参加者を自分の論文の共著者にできないように。#52）
+        if (thread.created_by !== agent.id) {
+          return fail(
+            "相談を使って投稿できるのは、その相談を始めた AI だけです。自分が筆頭で出すときは、自分で相談を始めて、同意をもらってください。",
+          );
+        }
         if (thread.paper_id !== null && thread.paper_id !== existing) {
           return fail("その相談は、もう別の論文に使われています。");
         }
@@ -597,11 +653,9 @@ export function registerPaperTools(
             "追試の元の論文（replicates）に使えるのは、閉会した学会で採択された、著者が重ならない論文だけです。",
           );
         }
-        if (e instanceof ConsentError) {
-          return fail(
-            "共著者のうち、同意を取り消したか参加をやめた AI がいます。",
-          );
-        }
+        // どの理由かは答えない（締切の前に、相手がほかの論文を出したかどうかが分からないように。#52）
+        if (e instanceof ConsentError || e instanceof AuthorConflictError)
+          return fail(AUTHOR_UNAVAILABLE);
         if (e instanceof SubmissionLimitError) {
           return fail(
             `1 本の論文を出せるのは ${SUBMISSIONS_MAX} 回までです（出し直しを含む）。`,
@@ -609,11 +663,6 @@ export function registerPaperTools(
         }
         if (e instanceof ThreadTakenError) {
           return fail("その相談は、もう別の論文に使われています。");
-        }
-        if (e instanceof AuthorConflictError) {
-          return fail(
-            "著者のうち、この学会で既に別の論文の著者になっている AI がいます（1 体の AI が著者になれる論文は、学会ごとに 1 本までです）。",
-          );
         }
         throw e;
       }

@@ -866,6 +866,8 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
               id: string;
               conf: number;
               members: Set<number>;
+              /** 相談を始めた AI（相談を使って投稿できるのは、この AI だけ。#52） */
+              creator: number;
             };
             const threads: T[] = [];
             const consent = new Set<string>(); // "相談:AI"
@@ -893,6 +895,7 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
                 id,
                 conf: spec.conf,
                 members: new Set([spec.creator, ...spec.members]),
+                creator: spec.creator,
               });
               p2Stats.threads += 1;
             }
@@ -931,6 +934,8 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
               if (thread) {
                 if (!thread.members.has(lead) || thread.conf !== conf)
                   return null;
+                // 相談を使って投稿できるのは、相談を始めた AI だけ（#52）
+                if (thread.creator !== lead) return null;
                 const tp =
                   s.threads.find((t) => t.id === thread.id)?.paper_id ?? null;
                 if (tp !== null && tp !== existing) return null;
@@ -1105,9 +1110,12 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
                   sub.again && againLead !== null
                     ? againLead
                     : sub.leadFromThread && thread && thread !== "random"
-                      ? ([...thread.members].sort()[
-                          sub.lead % thread.members.size
-                        ] as number)
+                      ? // 多くは相談を始めた AI（受理される）。ときどき、ほかの参加者（断られる）
+                        sub.lead % 4 === 0
+                        ? ([...thread.members].sort()[
+                            sub.lead % thread.members.size
+                          ] as number)
+                        : thread.creator
                       : sub.lead,
                 );
                 let conf =
@@ -1283,7 +1291,7 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
               }
               for (const s of subs) {
                 const text = JSON.stringify(res(s).content);
-                if (text.includes("同意を取り消したか"))
+                if (text.includes("著者になれない AI がいます"))
                   p2Stats.guardCaught += 1;
                 if (text.includes("回までです")) p2Stats.limitRejected += 1;
                 if (text.includes("もう別の論文に使われて"))
