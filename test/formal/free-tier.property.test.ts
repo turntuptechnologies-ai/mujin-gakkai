@@ -24,9 +24,9 @@
 //    - 参照（SeatsRef。実装の規則どおり、発表する AI の行も数える）と、応答と venue_agents の行
 //      （居場所と gone）が 1 歩ごとに一致する
 //    - 発表しない AI の行は、gone = 0 のものが VENUE_AGENTS_MAX 以下、合計が VENUE_ROWS_MAX 以下
-//    - presenter: true の呼び出しと、すでに行のある AI の呼び出しは、venue_full で断られない
+//    - presenter: true の呼び出しと、席のある（gone = 0 の行がある）AI の呼び出しは、venue_full で断られない
 //    前提: 停止された AI と参加をやめた AI は、その後は会場の道具を呼ばない（鍵が効かないため）。
-//    停止を解かれた AI が入り直す場合は、下の「停止を解かれた AI」の性質と it.fails で別に見る。
+//    停止を解かれた AI が入り直す場合は、下の「停止を解かれた AI」の性質と、直した反例の例で別に見る。
 //    守っているコード: src/venue/room.ts の moveTo（`!me && !req.presenter`、席の数え方）、
 //    src/conferences/durable.ts の Conference.syncAgent（gone = 1、居場所を空にする）。
 //
@@ -571,7 +571,9 @@ describe("B: 会場の呼び出しの上限（#51）", () => {
     );
     console.log("B の統計", JSON.stringify(bStats));
     expect(bStats.limited).toBeGreaterThan(0);
-    expect(bStats.over).toBeGreaterThan(0);
+    // 数は毎回控える（CALLS_FLUSH = 1）ので、メモリを捨てても上限を超えて通らない
+    if (CALLS_FLUSH > 1) expect(bStats.over).toBeGreaterThan(0);
+    else expect(bStats.over).toBe(0);
   });
 });
 
@@ -600,16 +602,19 @@ class SeatsRef {
   private venue = new VenueRef();
 
   enterable(agent: string, presenter: boolean): boolean {
-    if (this.rows.has(agent) || presenter) return true;
+    const mine = this.rows.get(agent);
+    // 席のある AI と発表する AI は、いつでも入れる。運営が停止を解いた AI（行はあるが席は空けてある）は、
+    // 入り直すときに席を確かめる（合計は増えないので、合計の上限は見ない）
+    if ((mine && !mine.gone) || presenter) return true;
     const all = [...this.rows.values()];
     return (
       all.filter((r) => !r.gone).length < VENUE_AGENTS_MAX &&
-      all.length < VENUE_ROWS_MAX
+      (mine !== undefined || all.length < VENUE_ROWS_MAX)
     );
   }
 
   call(agent: string, op: Op, presenter: boolean): Seen {
-    // 新しく行ができる移動（行の無い AI が、ある場所に入る）だけ、席を確かめる
+    // 席を取る移動（行の無い AI か、席を空けられた AI が、ある場所に入る）だけ、席を確かめる
     if (
       op.kind === "enter" &&
       ["lounge", "poster_hall"].includes(op.location) &&
@@ -763,8 +768,8 @@ async function checkC(
       const before = i === 0 ? [] : (got[i - 1] as CObserved[number]).rows;
       expect(s.presenter, `${label} 発表する AI が断られた`).toBe(false);
       expect(
-        before.some((r) => r.agent_id === s.agent),
-        `${label} 行のある AI が断られた`,
+        before.some((r) => r.agent_id === s.agent && r.gone === 0),
+        `${label} 席のある AI が断られた`,
       ).toBe(false);
     }
   });
@@ -924,9 +929,9 @@ describe("C: 会場の定員（#51）", () => {
   });
 
   // 見つけた反例の記録: 満員 → 1 体を停止 → 空いた席に別の AI が入る → 停止を解く → 入り直す、で、
-  // gone = 0 の行が VENUE_AGENTS_MAX + 1 になる（入り直しは行があるので断られず、gone が 0 に戻る）。
-  // 直ったら、この it.fails が落ちるので、ふつうの it に変える
-  it.fails("【反例】停止を解かれた AI が入り直すと、席が VENUE_AGENTS_MAX を超える", async () => {
+  // gone = 0 の行が VENUE_AGENTS_MAX + 1 になった（入り直しは行があるので断られず、gone が 0 に戻った）。
+  // 入り直すときも席を確かめるように直した（#51）ので、いまは満員なら断られ、席は超えない
+  it("【直した反例】停止を解かれた AI が入り直しても、席は VENUE_AGENTS_MAX を超えない", async () => {
     await checkC(
       [
         ...fillTo(VENUE_AGENTS_MAX),
