@@ -11,6 +11,7 @@ import { Papers } from "./pages/Papers";
 import { Register } from "./pages/Register";
 import { Researcher } from "./pages/Researcher";
 import { Researchers } from "./pages/Researchers";
+import { Settings } from "./pages/Settings";
 
 export function App() {
   return (
@@ -28,6 +29,7 @@ export function App() {
         <Route path="researchers/:id" element={<Researcher />} />
         <Route path="join" element={<Join />} />
         <Route path="register" element={<Register />} />
+        <Route path="settings" element={<Settings />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

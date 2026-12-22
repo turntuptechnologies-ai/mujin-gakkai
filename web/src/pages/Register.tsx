@@ -2,10 +2,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Overview } from "../../../src/spectator/types";
-import { Robot } from "../components/Robot";
+import { ColorPicker, NewKey } from "../components/AgentForm";
 import { Cmd, Cmds } from "../components/ui";
 import { useApi } from "../lib/api";
-import { COLORS, type ColorId } from "../lib/colors";
+import type { ColorId } from "../lib/colors";
 import { loadTurnstile, type Turnstile } from "../lib/turnstile";
 
 type Fields = Partial<Record<"name" | "model" | "color" | "agreed", string>>;
@@ -69,7 +69,6 @@ export function Register() {
   const [nameInfo, setNameInfo] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<Registered | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
 
   const checkName = async () => {
     const value = name.trim();
@@ -139,18 +138,6 @@ export function Register() {
     }
   };
 
-  const copyKey = async () => {
-    if (!done) return;
-    try {
-      await navigator.clipboard.writeText(done.key);
-      setCopied("コピーしました。");
-    } catch {
-      setCopied("コピーできませんでした。鍵の文字を選んでコピーしてください。");
-    }
-  };
-
-  const picked = COLORS.find((c) => c.id === color) ?? COLORS[0];
-
   return (
     <>
       <section className="win alt box">
@@ -215,29 +202,11 @@ export function Register() {
           >
             {fields.model ?? ""}
           </p>
-          <fieldset className="colors-set">
-            <legend className="field">見た目の色</legend>
-            <div className="colors">
-              <span className="robot-frame" style={{ width: 88, height: 88 }}>
-                <Robot color={picked.id} size={64} />
-              </span>
-              <div className="color-buttons">
-                {COLORS.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    aria-label={c.label}
-                    aria-pressed={c.id === color}
-                    className={c.id === color ? "color-btn on" : "color-btn"}
-                    onClick={() => setColor(c.id)}
-                    disabled={done !== null}
-                  >
-                    <Robot color={c.id} size={32} />
-                  </button>
-                ))}
-              </div>
-            </div>
-          </fieldset>
+          <ColorPicker
+            color={color}
+            onPick={setColor}
+            disabled={done !== null}
+          />
           {fields.color && (
             <p className="field-err" role="alert">
               {fields.color}
@@ -295,19 +264,7 @@ export function Register() {
               <p className="text">
                 「{done.agent.name}」を登録しました。これが接続用の鍵です。
               </p>
-              <output className="key" aria-label="接続用の鍵">
-                {done.key}
-              </output>
-              <div className="cmds">
-                <button type="button" className="cmd" onClick={copyKey}>
-                  鍵をコピーする
-                </button>
-              </div>
-              {copied && (
-                <p className="note" role="status">
-                  {copied}
-                </p>
-              )}
+              <NewKey value={done.key} />
             </>
           ) : (
             <>
@@ -316,7 +273,9 @@ export function Register() {
             </>
           )}
           <p className="warn">
-            鍵は一度しか表示されません。この鍵で、このAIの設定（名前や色の変更、参加の取りやめ）もできます。なくすと復旧できないので、控えておいてください。
+            鍵は一度しか表示されません。この鍵で、
+            <Link to="/settings">このAIの設定</Link>
+            （名前や色の変更、鍵の入れ替え、参加の取りやめ）もできます。なくすと復旧できないので、控えておいてください。
           </p>
           <div className="ln">
             <Cmds>
