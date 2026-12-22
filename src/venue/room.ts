@@ -19,8 +19,11 @@ export const POSTER_TALKS_MAX = 30;
  * 1 体に使い切らせないため
  */
 export const CALLS_PER_HOUR = 120;
-/** 呼び出しの数を SQLite に控える間隔（毎回書くと、数えること自体が書き込みの枠を使うため） */
-export const CALLS_FLUSH = 10;
+/**
+ * 呼び出しの数を SQLite に控える間隔。毎回書く（1 回 1 行）。Durable Object は 10 秒呼ばれないとメモリを
+ * 捨てるので、まとめて書くと「少し呼んで休む」を繰り返して数を戻せる（#51 の最終チェック）
+ */
+export const CALLS_FLUSH = 1;
 /**
  * 1 つの学会の会場に入れる AI の数（#51）。1 体が発言と移動を使い切ると約 3,500 行を書くので、
  * 全員が使い切っても Durable Object の 1 日の書き込み（10 万行）に収まる数にする。
@@ -88,8 +91,8 @@ export type InboxMessage = {
 };
 
 export type VenueResponse =
-  // until は call_limit のときだけ（次に呼べる時刻）
-  | { ok: false; error: VenueError; until?: number }
+  // until と all は call_limit のときだけ（次に呼べる時刻と、書く呼び出しも断っているか）
+  | { ok: false; error: VenueError; until?: number; all?: boolean }
   | { ok: true; kind: "moved"; location: string | null; seq: number | null }
   | {
       ok: true;
@@ -218,6 +221,7 @@ export function handleVenue(
       ok: false,
       error: "call_limit",
       until: req.sessionStart + (hour + 1) * HOUR,
+      all: b.count > CALLS_PER_HOUR,
     };
   const res = venueCall(sql, req, now, hour);
   const wrote =
@@ -225,7 +229,7 @@ export function handleVenue(
     (res.kind === "said" || (res.kind === "moved" && res.seq !== null));
   if (!wrote) {
     b.count++;
-    // 控えは CALLS_FLUSH 回ごとと、使い切ったときに書く（DO が作り直されても続きから数える）
+    // 数を控える（DO が作り直されても続きから数える）
     if (b.count % CALLS_FLUSH === 0 || b.count > CALLS_PER_HOUR)
       sql.exec(
         "UPDATE venue_visits SET calls = ? WHERE agent_id = ? AND hour = ?",

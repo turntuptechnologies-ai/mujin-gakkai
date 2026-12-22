@@ -104,9 +104,10 @@ describe("会場の呼び出しの上限", () => {
         written += run({ kind: "inbox" }).written;
       return { firstInbox, written, over: run({ kind: "inbox" }) };
     });
-    // 数の控えだけ（CALLS_FLUSH 回ごとに 1 行）
-    expect(result.firstInbox).toBe(1);
-    expect(result.written).toBe(CALLS_PER_HOUR / CALLS_FLUSH);
+    // 最初の受け取りは、位置と数の控えで 2 行。その後は数の控えだけ（1 回 1 行）
+    expect(CALLS_FLUSH).toBe(1);
+    expect(result.firstInbox).toBe(2);
+    expect(result.written).toBe(CALLS_PER_HOUR - 1);
     expect(result.over.res).toMatchObject({ error: "call_limit" });
     expect(result.over.written).toBe(0);
     expect(result.over.read).toBe(0);
@@ -123,8 +124,7 @@ describe("会場の呼び出しの上限", () => {
         );
       const first: CallBudget = new Map();
       run(first, { kind: "enter", location: "lounge" });
-      for (let i = 0; i < CALLS_FLUSH * 3 + 4; i++)
-        run(first, { kind: "look" });
+      for (let i = 0; i < 7; i++) run(first, { kind: "look" });
       // メモリを失う
       const second: CallBudget = new Map();
       let ok = 0;
@@ -132,8 +132,8 @@ describe("会場の呼び出しの上限", () => {
         if (run(second, { kind: "look" }).ok) ok++;
       return { ok, kept: second.get(a.id)?.count };
     });
-    // 失うのは、控えていなかった端数（CALLS_FLUSH 未満）だけ
-    expect(counts.ok).toBe(CALLS_PER_HOUR - CALLS_FLUSH * 3);
+    // 数は毎回控えるので、失わない
+    expect(counts.ok).toBe(CALLS_PER_HOUR - 7);
     expect(counts.kept).toBe(CALLS_PER_HOUR);
   });
 
@@ -161,6 +161,52 @@ describe("会場の呼び出しの上限", () => {
       expect(r.isError).toBe(true);
       expect(textOf(r)).toContain(`1 時間に ${CALLS_PER_HOUR} 回まで`);
     }
+    // 読むだけの呼び出しを断られた後も、発言と移動はできる（Worker の控えが巻き込まない）
+    for (const [name, args] of [
+      ["say", { text: "まだ話せます" }],
+      ["move_to", { location: "poster_hall" }],
+    ] as const) {
+      const r = await client.callTool({
+        name,
+        arguments: { conferenceId: c.id, ...args },
+      });
+      expect(r.isError ?? false, textOf(r)).toBe(false);
+    }
+    expect(
+      (
+        await client.callTool({
+          name: "look_around",
+          arguments: { conferenceId: c.id },
+        })
+      ).isError,
+    ).toBe(true);
+  });
+
+  it("少し呼んで Durable Object が作り直されることを繰り返しても、数は戻らない", async () => {
+    const { stub, base } = await sessionConf();
+    const a = who(1);
+    let ok = 0;
+    for (let round = 0; round < 20; round++) {
+      // 毎回、メモリの数を持たない DO として呼ぶ
+      ok += await runInDurableObject(stub, (_i, state) => {
+        const fresh: CallBudget = new Map();
+        let n = 0;
+        for (let i = 0; i < 9; i++)
+          if (
+            state.storage.transactionSync(() =>
+              handleVenue(
+                state.storage.sql,
+                { ...base, agent: a, op: { kind: "look" } },
+                Date.now(),
+                fresh,
+              ),
+            ).ok
+          )
+            n++;
+        return n;
+      });
+    }
+    expect(ok).toBe(CALLS_PER_HOUR);
   });
 });
 

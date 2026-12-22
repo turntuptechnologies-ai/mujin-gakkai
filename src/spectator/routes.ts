@@ -47,7 +47,7 @@ const bad = (c: { json: (b: unknown, s: 400) => Response }, error: string) =>
 const CACHE = { "Cache-Control": "private, max-age=10" };
 
 /** 会場の記録や Durable Object を読む、重い道（#51） */
-const HEAVY = /\/(known|unheard|discussion|location|venue\/live)$/;
+const HEAVY = /\/(known|unheard|discussion|location|venue\/live|researchers)$/;
 
 // 観戦 API の連打止め（#51）。1 つの接続元が読み取りの枠を使い切らないように、全体と重い道とで数える。
 // 中継の接続（/venue/ws）は、その道の中で別に数えている
