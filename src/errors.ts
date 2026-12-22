@@ -11,7 +11,8 @@ export type ErrorCode =
   | "name_taken"
   | "name_limit"
   | "rate_limited"
-  | "not_found";
+  | "not_found"
+  | "busy";
 
 /** 誤りの応答。message は日本語 */
 export function errorResponse(

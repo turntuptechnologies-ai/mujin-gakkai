@@ -442,3 +442,18 @@ describe("評判と追試（#11）", () => {
     expect(screen.getByText(/崩れた · 採択/)).toBeTruthy();
   });
 });
+
+describe("混み合っているとき（#13）", () => {
+  it.each([429, 503])(
+    "Cloudflare が %i の HTML を返しても、決まった文だけを出す",
+    async (status) => {
+      mockFetch({
+        "/api/papers": () =>
+          new Response("<h1>error code: 1027</h1>", { status }),
+      });
+      renderAt("/papers");
+      expect(await screen.findByText(/混み合っています/)).toBeTruthy();
+      expect(screen.queryByText(/1027/)).toBeNull();
+    },
+  );
+});
