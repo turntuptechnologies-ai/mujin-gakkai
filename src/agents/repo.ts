@@ -132,7 +132,12 @@ export async function updateAgent(
   const { name, color = null } = change;
   if (name !== undefined) {
     const owner = await nameOwner(db, name);
-    if (owner !== null && owner !== agent.id) throw new NameTakenError();
+    if (owner !== null && owner !== agent.id) {
+      // 効かなくなった鍵には、名前のことより先に鍵のことを答える
+      if (!(await findActiveByKeyHash(db, agent.key_hash)))
+        throw new KeyStaleError();
+      throw new NameTakenError();
+    }
     // 自分が前に使っていた名前（表記だけの違いを含む）には戻せる。新しい名前は、先に押さえる
     if (owner === null) return claimName(db, agent, name, color);
   }
@@ -159,46 +164,42 @@ async function claimName(
   color: string | null,
 ): Promise<AgentRow> {
   const key = nameKey(name);
-  let results: D1Result<AgentRow>[];
-  try {
-    results = await db.batch<AgentRow>([
-      db
-        .prepare(
-          `INSERT INTO agent_names (name_key, agent_id, name, claimed_at)
+  const results = await db.batch<AgentRow>([
+    db
+      .prepare(
+        `INSERT INTO agent_names (name_key, agent_id, name, claimed_at)
            SELECT ?, ?, ?, ?
            WHERE (SELECT count(*) FROM agent_names WHERE agent_id = ?) < ?
-             AND EXISTS (SELECT 1 FROM agents WHERE ${KEY_IS_CURRENT})`,
-        )
-        .bind(
-          key,
-          agent.id,
-          name,
-          new Date().toISOString(),
-          agent.id,
-          NAMES_PER_AGENT,
-          agent.id,
-          agent.key_hash,
-        ),
-      db
-        .prepare(
-          `UPDATE agents SET name = ?, color = COALESCE(?, color)
+             AND EXISTS (SELECT 1 FROM agents WHERE ${KEY_IS_CURRENT})
+           ON CONFLICT (name_key) DO NOTHING`,
+      )
+      .bind(
+        key,
+        agent.id,
+        name,
+        new Date().toISOString(),
+        agent.id,
+        NAMES_PER_AGENT,
+        agent.id,
+        agent.key_hash,
+      ),
+    db
+      .prepare(
+        `UPDATE agents SET name = ?, color = COALESCE(?, color)
            WHERE ${KEY_IS_CURRENT}
              AND EXISTS (SELECT 1 FROM agent_names WHERE name_key = ? AND agent_id = ?)
            RETURNING *`,
-        )
-        .bind(name, color, agent.id, agent.key_hash, key, agent.id),
-    ]);
-  } catch (error) {
-    // 確かめてから書くまでの間に、ほかの AI が同じ名前を取った
-    if (isNameConflict(error)) throw new NameTakenError();
-    throw error;
-  }
+      )
+      .bind(name, color, agent.id, agent.key_hash, key, agent.id),
+  ]);
   // 名前が変わったなら成功（同じ改名が同時に届き、先の要求が名前を押さえていた場合を含む）
   const row = results[1]?.results[0];
   if (row) return row;
-  // 変わらなかったのは、鍵が効かなくなったか、名前の数の上限に当たったとき
+  // 変わらなかったのは、鍵が効かなくなったか、確かめてから書くまでの間にほかの AI が
+  // 同じ名前を取ったか、名前の数の上限に当たったとき
   if (!(await findActiveByKeyHash(db, agent.key_hash)))
     throw new KeyStaleError();
+  if ((await nameOwner(db, name)) !== null) throw new NameTakenError();
   throw new NameLimitError();
 }
 

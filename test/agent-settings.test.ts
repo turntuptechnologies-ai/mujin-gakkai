@@ -96,8 +96,10 @@ describe("鍵の入れ替え（#40）", () => {
       .bind(a.id)
       .first();
     const wanted = uniqueName("Stolen");
+    const other = await agent();
     for (const write of [
       () => updateAgent(env.DB, stale, { name: wanted }),
+      () => updateAgent(env.DB, stale, { name: other.name }),
       () => updateAgent(env.DB, stale, { name: a.name, color: "pink" }),
       () => updateAgent(env.DB, stale, { color: "pink" }),
       () => withdrawAgent(env.DB, stale),
@@ -163,6 +165,17 @@ describe("鍵の入れ替え（#40）", () => {
       expect(res.status).toBe(401);
     },
   );
+
+  it("同じ名前への変更が同時に届いても、どちらも通る", async () => {
+    const a = await agent();
+    const name = uniqueName("Twice");
+    const results = await Promise.all(
+      [1, 2].map(() =>
+        call("PATCH", "/api/agents/me", { key: a.key, body: { name } }),
+      ),
+    );
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+  });
 
   it("色だけの変更は、同時に変わった名前を戻さない", async () => {
     const a = await agent();
