@@ -10,6 +10,7 @@ import {
 } from "../src/conferences/repo";
 import { ensureConferences } from "../src/conferences/tools";
 import { THREAD_PAGE } from "../src/papers/repo";
+import { knownList } from "../src/spectator/repo";
 import { type SaveProgress, saveVenueRecord } from "../src/venue/repo";
 import {
   CALLS_FLUSH,
@@ -459,5 +460,91 @@ describe("共著の相談の表示", () => {
       Array.from({ length: 5 }, (_, i) => `発言 ${i + 1}`),
     );
     expect(view.earlier).toBeNull();
+  });
+});
+
+describe("「知っていること」の読み取り行数", () => {
+  it("移動の多い AI でも、ほとんど聞いていない AI でも、学会の発言の数を超えて読まない", async () => {
+    const c = await openConference("call");
+    const ids: string[] = [];
+    for (let i = 0; i < 21; i++)
+      ids.push(
+        (
+          (await register({ name: uniqueName("Kn") })).body.agent as {
+            id: string;
+          }
+        ).id,
+      );
+    const [mover, sparse] = [ids[0] as string, ids[20] as string];
+    const at = new Date().toISOString();
+    let seq = 0;
+    const presence = (id: string, location: string) =>
+      env.DB.prepare(
+        "INSERT INTO presence_events (conference_id, seq, at, agent_id, location) VALUES (?, ?, ?, ?, ?)",
+      ).bind(c.id, ++seq, at, id, location);
+    const statements = ids.slice(0, 20).map((id) => presence(id, "lounge"));
+    const everyone = JSON.stringify(ids.slice(0, 20));
+    const UTTERANCES = 2000;
+    for (let k = 0; k < UTTERANCES; k++) {
+      // mover は 250 回動く
+      if (k % 8 === 0)
+        statements.push(
+          presence(mover, k % 16 === 0 ? "lounge" : "poster_hall"),
+        );
+      statements.push(
+        env.DB.prepare(
+          "INSERT INTO utterances (conference_id, seq, at, location, agent_id, text, recipients) VALUES (?, ?, ?, 'lounge', ?, '発言', ?)",
+        ).bind(c.id, ++seq, at, ids[1 + (k % 19)] as string, everyone),
+      );
+    }
+    statements.push(presence(sparse, "lounge"));
+    for (let i = 0; i < statements.length; i += 100)
+      await env.DB.batch(statements.slice(i, i + 100));
+    for (const id of [mover, sparse])
+      await env.DB.prepare(
+        "INSERT INTO venue_attendees (agent_id, conference_number, conference_id) VALUES (?, ?, ?)",
+      )
+        .bind(id, c.number, c.id)
+        .run();
+    await moveConference(c, "revision");
+    await env.DB.prepare(
+      "UPDATE conferences SET prepared_stage = 'revision' WHERE id = ?",
+    )
+      .bind(c.id)
+      .run();
+
+    // D1 が数えた読み取りの行を足し合わせる
+    let read = 0;
+    const counted = (statement: D1PreparedStatement): D1PreparedStatement =>
+      new Proxy(statement, {
+        get(target, prop) {
+          if (prop === "bind")
+            return (...values: unknown[]) => counted(target.bind(...values));
+          if (prop === "all" || prop === "first")
+            return async () => {
+              const r = await target.all();
+              read += r.meta.rows_read;
+              return prop === "all" ? r : (r.results[0] ?? null);
+            };
+          const value = Reflect.get(target, prop);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    const db = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === "prepare")
+          return (query: string) => counted(target.prepare(query));
+        const value = Reflect.get(target, prop);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const heard = await knownList(db, mover, null);
+    expect(heard.items).toHaveLength(50);
+    // 返す 50 件と、それぞれの学会・話し手（直す前は 1 回で 1 万行を超えた）
+    expect(read).toBeLessThan(400);
+    read = 0;
+    expect((await knownList(db, sparse, null)).items).toHaveLength(0);
+    // 1 件も無いときは学会の発言を全部見るが、届け先の数を掛けた行は読まない
+    expect(read).toBeLessThan(UTTERANCES + 100);
   });
 });
