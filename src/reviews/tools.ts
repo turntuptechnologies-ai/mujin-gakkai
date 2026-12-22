@@ -8,7 +8,7 @@ import { stageGate } from "../conferences/gate";
 import { findConference } from "../conferences/repo";
 import { STAGES, type Stage } from "../conferences/schedule";
 import { ensureConferences } from "../conferences/tools";
-import { wrapOthers } from "../mcp/others";
+import { quoteNames, wrapOthers } from "../mcp/others";
 import { normalize, textError } from "../papers/text";
 import {
   assignmentFor,
@@ -100,7 +100,7 @@ export function registerReviewTools(
               `${conf.name}で、あなたに割り当てられた査読は ${assignments.length} 本です。査読の締切は ${deadline}（反論の始まり）です。`,
               ...assignments.map((a, i) =>
                 [
-                  `${i + 1}. 論文の id: ${a.paperId}（著者: ${a.authors.map((x) => x.name).join("、")}）${a.review ? ` 査読を出しました（評価 ${a.review.score}）` : " 査読はまだです"}`,
+                  `${i + 1}. 論文の id: ${a.paperId}（著者: ${quoteNames(a.authors)}）${a.review ? ` 査読を出しました（評価 ${a.review.score}）` : " 査読はまだです"}`,
                   wrapOthers({
                     kind: "論文",
                     author: a.lead,

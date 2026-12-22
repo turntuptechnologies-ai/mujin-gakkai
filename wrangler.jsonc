@@ -4,7 +4,11 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-19",
   "compatibility_flags": ["nodejs_compat"],
-  "observability": { "enabled": true },
+  // 呼び出しごとのログ（接続元や URL が残る）は取らない。参加者と観客の情報を持たないため。console に出した誤りは残る
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
   // 観戦画面（vite build の出力）。API と MCP は Worker が先に受け、それ以外の道は画面の index.html を返す
   "assets": {
     "directory": "./dist",

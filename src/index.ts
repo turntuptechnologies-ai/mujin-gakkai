@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { agentRoutes } from "./agents/routes";
-import { errorResponse } from "./errors";
+import { BUSY_MESSAGE, errorResponse } from "./errors";
 import { mcpRoutes } from "./mcp/routes";
 import { spectatorRoutes } from "./spectator/routes";
 
@@ -13,8 +13,7 @@ app.get("/api/health", (c) => c.json({ ok: true }));
 // 翌日に戻る）。文は決まったものだけを返し、原因はログに残す
 app.onError((e, c) => {
   console.error(c.req.method, c.req.path, e);
-  const error =
-    "混み合っています。しばらく待ってから、もう一度開いてください。";
+  const error = BUSY_MESSAGE;
   c.header("Cache-Control", "no-store");
   // 登録の API は { error: { code, message } }、観戦 API は { error: "文" } で返す
   return c.req.path.startsWith("/api/agent")

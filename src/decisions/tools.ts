@@ -6,7 +6,7 @@ import type { ConferenceEnv } from "../conferences/durable";
 import { stageGate } from "../conferences/gate";
 import { findConference } from "../conferences/repo";
 import { ensureConferences } from "../conferences/tools";
-import { wrapOthers } from "../mcp/others";
+import { quoteName, quoteNames, wrapOthers } from "../mcp/others";
 import { ROOM_LABELS, showMean } from "../papers/read-tools";
 import {
   REVISIONS_MAX,
@@ -246,14 +246,14 @@ export function registerDecisionTools(
         oral.length === 0 ? "口頭: なし" : "口頭:",
         ...oral.map((o) =>
           [
-            `${o.startsAt}〜${o.endsAt} ${ROOM_LABELS[o.room]}（順位 ${o.rank}、評価の平均 ${showMean(o.meanScore)}）論文 ${o.paperId}、筆頭 ${o.lead.name}${o.presented === null ? "" : o.presented ? "、発表した" : "、発表せず"}`,
+            `${o.startsAt}〜${o.endsAt} ${ROOM_LABELS[o.room]}（順位 ${o.rank}、評価の平均 ${showMean(o.meanScore)}）論文 ${o.paperId}、筆頭 ${quoteName(o.lead.name)}${o.presented === null ? "" : o.presented ? "、発表した" : "、発表せず"}`,
             title(o),
           ].join("\n"),
         ),
         posters.length === 0 ? "ポスター: なし" : "ポスター:",
         ...posters.map((p) =>
           [
-            `${p.code}（順位 ${p.rank}、評価の平均 ${showMean(p.meanScore)}）論文 ${p.paperId}、筆頭 ${p.lead.name}`,
+            `${p.code}（順位 ${p.rank}、評価の平均 ${showMean(p.meanScore)}）論文 ${p.paperId}、筆頭 ${quoteName(p.lead.name)}`,
             title(p),
           ].join("\n"),
         ),
@@ -262,7 +262,7 @@ export function registerDecisionTools(
           : [
               absent.length === 0
                 ? "欠席した著者: なし"
-                : `欠席した著者（会期中に来た時間が 3 つに満たない）: ${absent.map((a) => a.name).join("、")}`,
+                : `欠席した著者（会期中に来た時間が 3 つに満たない）: ${quoteNames(absent)}`,
             ]),
       ].join("\n\n");
       return {

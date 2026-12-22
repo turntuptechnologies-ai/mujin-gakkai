@@ -25,6 +25,8 @@ import { type LiveState, Replayer, SESSION_MS, slotLabel } from "../lib/venue";
 import { connectLive } from "../lib/venueLive";
 
 const DAY = 24 * 60 * 60 * 1000;
+/** live が返す最近の出来事の数の上限（src/venue/spectate.ts と同じ） */
+const RECENT_MAX = 200;
 const CLOSED_TEXT = "閉会しました。記録を移し終えたら再生できます。";
 
 /** /map */
@@ -220,10 +222,12 @@ function LiveVenue({ conference: c }: { conference: ConferenceDetail }) {
             elapsedMs={elapsed}
             dir={dir}
           />
-          <p className="note">
-            会期の途中から見ているので、最近の{live.recent.length}
-            件より前の発言は、閉会の後に再生で見られます。
-          </p>
+          {live.recent.length >= RECENT_MAX && (
+            <p className="note">
+              最近の{live.recent.length}
+              件より前の発言は、閉会の後に再生で見られます。
+            </p>
+          )}
         </>
       )}
     </>

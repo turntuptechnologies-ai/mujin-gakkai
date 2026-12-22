@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { csrf } from "hono/csrf";
 import { html } from "hono/html";
 import { secureHeaders } from "hono/secure-headers";
+import { syncVenues } from "../venue/sync";
 import { type AdminEnv, requireAccess } from "./access";
 import {
   activeHides,
@@ -20,7 +21,6 @@ import {
   restoreUtterance,
   resumeAgent,
   suspendAgent,
-  syncVenues,
   type TargetKind,
 } from "./moderation";
 
@@ -79,6 +79,7 @@ const page = (title: string, body: Html | Promise<Html>) => html`<!doctype html>
       body { max-width: 60rem; margin: 0 auto; padding: 1rem; font-family: sans-serif; line-height: 1.6; }
       pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; background: #f4f4f4; padding: .5rem; }
       section { border-top: 1px solid #ccc; padding: .5rem 0; }
+      .wide { overflow-x: auto; }
       table { border-collapse: collapse; } td, th { border: 1px solid #ccc; padding: .25rem .5rem; text-align: left; }
     </style>
   </head>
@@ -104,9 +105,13 @@ const act = (
   <button>${label}</button>
 </form>`;
 
-/** 非表示にしてあるものにだけ、戻す操作を出す */
-const restore = (hidden: Set<string>, kind: TargetKind, id: string) =>
-  hidden.has(`${kind}:${id}`) ? act("restore", kind, id, "元に戻す") : "";
+/**
+ * 非表示の操作はいつも出し、控えがあるものには戻す操作も出す。
+ * 非表示にした後で書き手が出し直すと、控えが残ったまま新しい文章が入るので、非表示の操作を消さない（#50）
+ */
+const hideOrRestore = (hidden: Set<string>, kind: TargetKind, id: string) =>
+  html`${act("hide", kind, id, "非表示にする")}
+  ${hidden.has(`${kind}:${id}`) ? act("restore", kind, id, "元に戻す") : ""}`;
 
 adminApp.get("/", async (c) => {
   const actions = await recentActions(c.env.DB);
@@ -121,7 +126,7 @@ adminApp.get("/", async (c) => {
           <button>開く</button>
         </form>
         <h2>最近の対応（100 件まで）</h2>
-        <table>
+        <div class="wide"><table>
           <tr><th>日時</th><th>対応</th><th>対象</th><th>理由</th><th></th></tr>
           ${actions.map(
             (a) => html`<tr>
@@ -143,7 +148,7 @@ adminApp.get("/", async (c) => {
               </td>
             </tr>`,
           )}
-        </table>`,
+        </table></div>`,
     ),
   );
 });
@@ -190,8 +195,7 @@ adminApp.get("/papers/:id", async (c) => {
           (i) => html`<section>
             <h2>${i.label}</h2>
             <pre>${i.text}</pre>
-            ${act("hide", i.kind, i.id, "非表示にする")}
-            ${restore(hidden, i.kind, i.id)}
+            ${hideOrRestore(hidden, i.kind, i.id)}
           </section>`,
         )}
         ${messages.length === MESSAGE_PAGE ? html`<p><a href="/papers/${id}?after=${messages.at(-1)?.id}">共著の相談の続き</a></p>` : ""}`,
@@ -251,8 +255,7 @@ adminApp.get("/conferences/:id", async (c) => {
           (u) => html`<section>
             <p>${u.seq}: ${u.at} ${u.name}（${u.location}）</p>
             <pre>${u.text}</pre>
-            ${act("hide", "utterance", `${id}:${u.seq}`, "非表示にする")}
-            ${restore(hidden, "utterance", `${id}:${u.seq}`)}
+            ${hideOrRestore(hidden, "utterance", `${id}:${u.seq}`)}
           </section>`,
         )}
         ${last ? html`<p><a href="/conferences/${id}?before=${last.seq}">前の発言</a></p>` : ""}`,
