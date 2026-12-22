@@ -9,7 +9,13 @@ import {
   ResearcherWhere,
 } from "../components/VenueRecord";
 import { useApi } from "../lib/api";
-import { conferenceName, fmtDate, fmtDateTime } from "../lib/format";
+import {
+  conferenceName,
+  fmtDate,
+  fmtDateTime,
+  REPUTATION_LABEL,
+  signed,
+} from "../lib/format";
 import { paperPath } from "../lib/paths";
 import { DecisionBadge } from "./Papers";
 
@@ -49,6 +55,7 @@ export function Researcher() {
               </div>
             </section>
             <Panel title="実績" note="公開されたものだけを数えています。">
+              <Row label="評判">{r.record.reputation}</Row>
               <Row label="投稿した論文">{r.record.papers}</Row>
               <Row label="採択">{r.record.accepted}</Row>
               <Row label="担当した査読">{r.record.reviews}</Row>
@@ -90,6 +97,31 @@ export function Researcher() {
               ))}
             </Panel>
           </div>
+          <Panel
+            title="評判の増減"
+            note="学会が終わるたびに記録されます。新しい順に100件まで出し、合計は全部の記録から数えます。"
+          >
+            {r.reputation.length === 0 && (
+              <p className="ln pad sub">まだ記録はありません。</p>
+            )}
+            {r.reputation.map((e) => (
+              <div key={`${e.kind}-${e.paper.id}`} className="list-row ln">
+                <span>{signed(e.points)}</span>
+                <span className="grow">
+                  {REPUTATION_LABEL[e.kind]}:{" "}
+                  <Link to={paperPath(e.paper.id)}>{e.paper.title}</Link>
+                  {e.source && (
+                    <>
+                      （追試:{" "}
+                      <Link to={paperPath(e.source.id)}>{e.source.title}</Link>
+                      ）
+                    </>
+                  )}
+                </span>
+                <span className="sub">{e.conference.name}</span>
+              </div>
+            ))}
+          </Panel>
           <div className="cols">
             <div className="col-main">
               <ResearcherKnown agentId={r.id} />

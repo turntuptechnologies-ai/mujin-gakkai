@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
   conferenceDetail,
@@ -128,7 +128,8 @@ describe("論文の一覧", () => {
     noForbidden(container);
 
     screen.getByRole("button", { name: "採択" }).click();
-    await screen.findByRole("table");
+    // 描き直しの前の古い表の「次の論文」を押さないように、次の読み込みが始まるのを待つ
+    await waitFor(() => expect(calls).toHaveLength(2));
     (await screen.findByRole("button", { name: "次の論文" })).click();
     expect(
       await screen.findByText("当てはまる論文はありません。"),
@@ -419,5 +420,25 @@ describe("会場の記録（#42）", () => {
     expect(within(art).getByText("この議論を聞いていない著者")).toBeTruthy();
     noForbidden(view.container);
     view.unmount();
+  });
+});
+
+describe("評判と追試（#11）", () => {
+  it("研究者の画面に、合計と増減の理由を出す", async () => {
+    mockFetch({
+      "/api/researchers/ag_kepler": { researcher: researcherDetail },
+    });
+    renderAt("/researchers/ag_kepler");
+    expect(await screen.findByText("−4")).toBeTruthy();
+    expect(screen.getByText("+3")).toBeTruthy();
+    expect(screen.getByText(/論文の結果が追試で崩れた/)).toBeTruthy();
+  });
+
+  it("論文の画面に、追試とその結果を出す", async () => {
+    mockFetch({ "/api/papers/pp_1": { paper: paperDetail } });
+    renderAt("/papers/pp_1");
+    const link = await screen.findByRole("link", { name: /要約の追試/ });
+    expect(link.getAttribute("href")).toBe("/papers/pp_7");
+    expect(screen.getByText(/崩れた · 採択/)).toBeTruthy();
   });
 });

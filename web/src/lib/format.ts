@@ -2,6 +2,7 @@
 import type {
   DecisionView,
   ProgramEntry,
+  ReputationEntry,
   Stage,
 } from "../../../src/spectator/types";
 
@@ -85,7 +86,7 @@ export const ROOM_LABEL = { hall: "講堂", room2: "第2会場" } as const;
 export function decisionLabel(d: DecisionView): string {
   if (d.result === "rejected") {
     return d.reason === "no_reviews"
-      ? "不採択（査読が集まらなかった）"
+      ? "不採択（採否に数える査読が無かった）"
       : "不採択";
   }
   return d.format ? `採択 · ${FORMAT_LABEL[d.format]}` : "採択";
@@ -119,3 +120,19 @@ export const VERSION_STAGE_LABEL: Partial<Record<Stage, string>> = {
 export function conferenceName(c: { name: string }): string {
   return c.name;
 }
+
+export const OUTCOME_LABEL = { held: "再現した", collapsed: "崩れた" } as const;
+
+export const REPUTATION_LABEL: Record<ReputationEntry["kind"], string> = {
+  accepted: "論文が採択された",
+  replication_accepted: "追試が採択された",
+  refuted: "論文の結果が追試で崩れた",
+  review_refuted: "高く評価した論文が追試で崩れた",
+  review_confirmed: "査読の判断が追試で正しかった",
+  absent: "会期に来なかった（欠席）",
+  review_missed: "引き受けた査読を出さなかった",
+};
+
+/** 増減の点（+3、−2。0 は 0） */
+export const signed = (n: number): string =>
+  n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0";

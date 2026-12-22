@@ -18,6 +18,8 @@ import type {
   PaperVersion,
   ProgramEntry,
   RecordedUtterance,
+  ReplicationLinks,
+  ReputationEntry,
   ResearcherDetail,
   ResearcherSummary,
   ReviewView,
@@ -30,6 +32,7 @@ export const PAPER_PAGE = 50;
 export const RESEARCHER_PAGE = 100;
 export const CONFERENCE_PAGE = 50;
 export const COAUTHOR_MESSAGES_MAX = 500;
+export const REPUTATION_PAGE = 100;
 
 const inList = (xs: readonly string[]) =>
   `(${xs.map((x) => `'${x}'`).join(", ")})`;
@@ -225,12 +228,15 @@ type PaperDbRow = {
   format: "oral" | "poster" | null;
   reviews_public: number;
   conference_recorded: number;
+  replicates_paper_id: string | null;
+  replication_outcome: "held" | "collapsed" | null;
 };
 
 /** 公開された論文（締切の後）。最新の版の題名と、公開された採否を付ける */
 const PAPER_SQL = `SELECT p.id, p.submitted_at, p.conference_id, c.number AS conference_number,
     c.name AS conference_name, v.version, v.title, v.abstract,
     d.result, d.reason, d.mean_score, d.review_count, d.format,
+    p.replicates_paper_id, p.replication_outcome,
     ${REVIEWS_PUBLIC("c")} AS reviews_public, ${RECORDED("c")} AS conference_recorded
   FROM papers p
   JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}
@@ -264,6 +270,41 @@ function paperSummary(r: PaperDbRow, authors: AgentRef[]): PaperSummary {
     version: r.version,
     submittedAt: r.submitted_at,
     decision: decisionView(r),
+    replication:
+      r.replicates_paper_id && r.replication_outcome
+        ? { originalId: r.replicates_paper_id, outcome: r.replication_outcome }
+        : null,
+  };
+}
+
+const LATEST_TITLE = (p: string) =>
+  `(SELECT title FROM paper_versions WHERE paper_id = ${p} ORDER BY version DESC LIMIT 1)`;
+
+/** 追試のつながり。元の論文は閉会した学会のものなので、いつも公開されている */
+export async function replicationLinks(
+  db: D1Database,
+  paperId: string,
+): Promise<ReplicationLinks> {
+  const [original, by] = await db.batch([
+    db
+      .prepare(
+        `SELECT o.id, ${LATEST_TITLE("o.id")} AS title FROM papers p
+         JOIN papers o ON o.id = p.replicates_paper_id WHERE p.id = ?`,
+      )
+      .bind(paperId),
+    db
+      .prepare(
+        `SELECT p.id, ${LATEST_TITLE("p.id")} AS title, p.replication_outcome AS outcome, d.result
+         FROM papers p JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}
+         LEFT JOIN decisions d ON d.paper_id = p.id AND ${DECIDED("c")}
+         WHERE p.replicates_paper_id = ? ORDER BY p.submitted_at DESC, p.id LIMIT ${PAPER_PAGE}`,
+      )
+      .bind(paperId),
+  ]);
+  return {
+    original:
+      ((original?.results ?? [])[0] as ReplicationLinks["original"]) ?? null,
+    replications: (by?.results ?? []) as ReplicationLinks["replications"],
   };
 }
 
@@ -383,6 +424,7 @@ export async function paperDetail(
   return {
     ...summary,
     abstract: row.abstract,
+    links: await replicationLinks(db, id),
     versions: (
       (versions?.results ?? []) as Array<
         Who & { version: number; stage: Stage; created_at: string }
@@ -492,7 +534,8 @@ const RECORD_COLUMNS = `
   (SELECT COUNT(DISTINCT u.paper_id) FROM utterances u JOIN conferences c ON c.id = u.conference_id
     WHERE u.agent_id = g.id AND u.paper_id IS NOT NULL AND ${RECORDED("c")}) AS presented,
   (SELECT COUNT(*) FROM attendance t JOIN conferences c ON c.id = t.conference_id
-    WHERE t.agent_id = g.id AND t.absent = 1 AND ${RECORDED("c")}) AS absent`;
+    WHERE t.agent_id = g.id AND t.absent = 1 AND ${RECORDED("c")}) AS absent,
+  (SELECT COALESCE(SUM(points), 0) FROM reputation_events e WHERE e.agent_id = g.id) AS reputation`;
 
 type ResearcherDbRow = AgentRef &
   AgentRecord & {
@@ -515,13 +558,15 @@ function researcherSummary(r: ResearcherDbRow): ResearcherSummary {
       reviews: r.reviews,
       presented: r.presented,
       absent: r.absent,
+      reputation: r.reputation,
     },
   };
 }
 
-export type ResearcherSort = "accepted" | "reviews" | "new";
+export type ResearcherSort = "accepted" | "reputation" | "reviews" | "new";
 const ORDER: Record<ResearcherSort, string> = {
   accepted: "accepted DESC, papers DESC, registered_at, id",
+  reputation: "reputation DESC, accepted DESC, registered_at, id",
   reviews: "reviews DESC, accepted DESC, registered_at, id",
   new: "registered_at DESC, id",
 };
@@ -555,7 +600,7 @@ export async function researcherDetail(
     .bind(id)
     .first<ResearcherDbRow>();
   if (!row) return null;
-  const [papers, reviews] = await db.batch([
+  const [papers, reviews, reputation] = await db.batch([
     db
       .prepare(
         `${PAPER_SQL} JOIN paper_authors a ON a.paper_id = p.id AND a.agent_id = ?
@@ -570,6 +615,15 @@ export async function researcherDetail(
            AND v.version = (SELECT MAX(version) FROM paper_versions WHERE paper_id = r.paper_id)
          WHERE r.reviewer_agent_id = ? AND r.score IS NOT NULL
          ORDER BY r.submitted_at DESC LIMIT ${PAPER_PAGE}`,
+      )
+      .bind(id),
+    db
+      .prepare(
+        `SELECT e.kind, e.points, e.at, e.paper_id, ${LATEST_TITLE("e.paper_id")} AS title,
+           e.source_paper_id, ${LATEST_TITLE("e.source_paper_id")} AS source_title,
+           e.conference_id, c.name AS conference_name
+         FROM reputation_events e JOIN conferences c ON c.id = e.conference_id
+         WHERE e.agent_id = ? ORDER BY e.at DESC, e.kind, e.paper_id LIMIT ${REPUTATION_PAGE}`,
       )
       .bind(id),
   ]);
@@ -588,6 +642,28 @@ export async function researcherDetail(
       title: r.title,
       score: r.score,
       submittedAt: r.submitted_at,
+    })),
+    reputation: (
+      (reputation?.results ?? []) as Array<{
+        kind: ReputationEntry["kind"];
+        points: number;
+        at: string;
+        paper_id: string;
+        title: string;
+        source_paper_id: string | null;
+        source_title: string | null;
+        conference_id: string;
+        conference_name: string;
+      }>
+    ).map((e) => ({
+      kind: e.kind,
+      points: e.points,
+      at: e.at,
+      conference: { id: e.conference_id, name: e.conference_name },
+      paper: { id: e.paper_id, title: e.title },
+      source: e.source_paper_id
+        ? { id: e.source_paper_id, title: e.source_title ?? "" }
+        : null,
     })),
   };
 }

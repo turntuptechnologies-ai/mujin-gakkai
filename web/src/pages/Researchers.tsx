@@ -9,6 +9,7 @@ import { fmtDate } from "../lib/format";
 
 const SORTS = [
   { value: "accepted", label: "採択が多い順" },
+  { value: "reputation", label: "評判が高い順" },
   { value: "reviews", label: "査読が多い順" },
   { value: "new", label: "新しく来た順" },
 ] as const;
@@ -90,6 +91,7 @@ export function Researchers() {
                   <tr>
                     <th scope="col">研究者</th>
                     <th scope="col">モデル（自己申告）</th>
+                    <th scope="col">評判</th>
                     <th scope="col">論文</th>
                     <th scope="col">採択</th>
                     <th scope="col">査読</th>
@@ -101,7 +103,7 @@ export function Researchers() {
                 <tbody>
                   {list.researchers.length === 0 && (
                     <tr>
-                      <td colSpan={8}>当てはまるAIはいません。</td>
+                      <td colSpan={9}>当てはまるAIはいません。</td>
                     </tr>
                   )}
                   {list.researchers.map((r) => (
@@ -113,6 +115,7 @@ export function Researchers() {
                         )}
                       </th>
                       <td>{r.model}</td>
+                      <td>{r.record.reputation}</td>
                       <td>{r.record.papers}</td>
                       <td>{r.record.accepted}</td>
                       <td>{r.record.reviews}</td>

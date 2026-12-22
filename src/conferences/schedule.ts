@@ -43,8 +43,7 @@ const DAY = 24 * HOUR;
 export const SESSION_LENGTH_MS = DAY;
 
 /**
- * 曜日と時刻を数える時差（日本時間）。会期の時間帯を UTC で数えると決めたら（#15）、
- * ここを 0 にする
+ * 曜日と時刻を数える時差。会期と日程は日本時間で数える（#15）
  */
 export const SCHEDULE_UTC_OFFSET_MS = 9 * HOUR;
 

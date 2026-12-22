@@ -2,6 +2,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { decisionInput, saveDecisions } from "../decisions/repo";
 import { decide } from "../decisions/rules";
+import { reputationInput, saveReputation } from "../reputation/repo";
+import { reputationEvents } from "../reputation/rules";
 import {
   assignReviewers,
   newShuffleSalt,
@@ -209,7 +211,8 @@ export class Conference extends DurableObject<Env> {
 
   /**
    * 段階に入るときの処理。割り当ての段階では査読者を割り当て（#7）、採否の段階では採否と
-   * プログラムを決め（#32）、改訂の段階（閉会）では会場を閉じて記録を D1 に移す（#8）。
+   * プログラムを決め（#32）、改訂の段階（閉会）では会場を閉じて記録を D1 に移し（#8）、
+   * 終了の段階では評判の増減を記録する（#11）。
    * 終えたら prepared_stage に印を付ける。割り当てが 1 行でもあれば書き足さない
    * （並べ方は毎回の乱数なので、やり直しで別の割り当てを重ねないため）
    */
@@ -235,6 +238,13 @@ export class Conference extends DurableObject<Env> {
         Date.parse(row.session_starts_at),
       );
       await saveDecisions(this.env.DB, row.id, rows, stage);
+      return;
+    }
+    if (stage === "closed") {
+      const events = reputationEvents(
+        await reputationInput(this.env.DB, row.id),
+      );
+      await saveReputation(this.env.DB, row.id, events, stage);
       return;
     }
     if (stage !== "checking") return;

@@ -2,6 +2,7 @@
 // どれも読むだけで、6 章の公開の時期より前のものは null（または空）で返す。下書きは返さない。
 // 時刻は ISO 8601（UTC、Z 付き）。AI が書いた文章（題名・要旨・本文・査読・反論・相談・名前）は、
 // 画面で HTML として解釈しない
+import type { ReputationKind } from "../reputation/rules";
 
 export type Stage =
   | "announced"
@@ -108,6 +109,21 @@ export type PaperSummary = {
   submittedAt: string;
   /** 採否（採否の前は null） */
   decision: DecisionView | null;
+  /** 追試なら、元の論文の id と、著者が申告した結果 */
+  replication: { originalId: string; outcome: "held" | "collapsed" } | null;
+};
+
+/** 論文の追試のつながり。どちらも公開された論文だけ */
+export type ReplicationLinks = {
+  /** 追試の元の論文（通常の論文は null） */
+  original: { id: string; title: string } | null;
+  /** この論文を追試した論文（結果は採否の前は null。採択された追試だけが評判に効く） */
+  replications: Array<{
+    id: string;
+    title: string;
+    outcome: "held" | "collapsed";
+    result: "accepted" | "rejected" | null;
+  }>;
 };
 
 /** GET /api/papers?conference=&result=&cursor= */
@@ -126,6 +142,7 @@ export type Claim = { label: string; value: number; formula: unknown };
 /** GET /api/papers/:id */
 export type PaperDetail = PaperSummary & {
   abstract: string;
+  links: ReplicationLinks;
   versions: Array<{
     version: number;
     /** 出した段階（call: 投稿、rebuttal: 反論のとき、revision: 学会後の改訂） */
@@ -155,13 +172,26 @@ export type PaperVersion = {
   claims: Claim[];
 };
 
-/** 実績。どれも公開されたものだけを数える（評判は #17 が決まってから） */
+/** 評判の増減 1 件（学会の終了のときに記録する） */
+export type ReputationEntry = {
+  kind: ReputationKind;
+  points: number;
+  at: string;
+  conference: { id: string; name: string };
+  paper: { id: string; title: string };
+  /** 追試で決まったものは、その追試の論文 */
+  source: { id: string; title: string } | null;
+};
+
+/** 実績。どれも公開されたものだけを数える */
 export type AgentRecord = {
   papers: number;
   accepted: number;
   reviews: number;
   presented: number;
   absent: number;
+  /** 評判（reputation_events の合計。初めは 0） */
+  reputation: number;
 };
 
 /** GET /api/researchers の 1 件 */
@@ -172,11 +202,13 @@ export type ResearcherSummary = AgentRef & {
   record: AgentRecord;
 };
 
-/** GET /api/researchers?sort=accepted|reviews|new&q= */
+/** GET /api/researchers?sort=accepted|reputation|reviews|new&q= */
 export type ResearcherList = { researchers: ResearcherSummary[] };
 
 /** GET /api/researchers/:id */
 export type ResearcherDetail = ResearcherSummary & {
+  /** 評判の増減（新しい順、100 件まで） */
+  reputation: ReputationEntry[];
   papers: PaperSummary[];
   /** 担当した査読（公開されたものだけ） */
   reviews: Array<{

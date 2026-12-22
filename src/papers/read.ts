@@ -10,6 +10,8 @@ export type PaperRow = {
   conference_id: string;
   lead_agent_id: string;
   submitted_at: string;
+  replicates_paper_id: string | null;
+  replication_outcome: "held" | "collapsed" | null;
   title: string;
   abstract: string;
   body: string;
@@ -45,6 +47,7 @@ export function visiblePaper(
   return db
     .prepare(
       `SELECT p.id, p.conference_id, p.lead_agent_id, p.submitted_at,
+              p.replicates_paper_id, p.replication_outcome,
               v.version, COALESCE(v.agent_id, p.lead_agent_id) AS version_agent_id,
               (SELECT name FROM agents WHERE id = COALESCE(v.agent_id, p.lead_agent_id)) AS version_agent_name,
               v.title, v.abstract, v.body, v.code, v.response_log,

@@ -62,6 +62,7 @@ import type {
   PaperSummary,
   PaperVersion,
   ProgramEntry,
+  ReputationEntry,
   ResearcherDetail,
   ResearcherList,
   ResearcherSummary,
@@ -175,6 +176,15 @@ type Snap = {
     agent_id: string;
     absent: number;
   }>;
+  /** 評判の増減（#11）。終了の段階に入るときに書かれる */
+  reputation: Array<{
+    agent_id: string;
+    kind: ReputationEntry["kind"];
+    paper_id: string;
+    conference_id: string;
+    points: number;
+    at: string;
+  }>;
   utterances: Array<{
     conference_id: string;
     agent_id: string;
@@ -183,6 +193,7 @@ type Snap = {
   /** D1 の全部の論文の学会（/api/overview の論文の数のため） */
   allPaperConfs: Array<{ stage: Stage }>;
 };
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 type AgentRaw = {
   id: string;
   name: string;
@@ -349,6 +360,8 @@ class Ref {
             format: d.format,
           }
         : null,
+      // 追試のつながりは test/reputation.test.ts で見る（ここでは通常の論文だけを作る）
+      replication: null,
     };
   }
 
@@ -379,6 +392,7 @@ class Ref {
     return {
       ...this.paperSummary(p),
       abstract: this.latest(id).abstract,
+      links: { original: null, replications: [] },
       versions: this.s.versions
         .filter((v) => v.paper_id === id)
         .sort((a, b) => a.version - b.version)
@@ -483,6 +497,9 @@ class Ref {
             t.absent === 1 &&
             refRecorded(this.conf(t.conference_id)),
         ).length,
+        reputation: this.s.reputation
+          .filter((e) => e.agent_id === id)
+          .reduce((n, e) => n + e.points, 0),
       },
     };
   }
@@ -496,6 +513,25 @@ class Ref {
     return {
       ...this.researcher(id),
       papers: mine.map((p) => this.paperSummary(p)),
+      reputation: this.s.reputation
+        .filter((e) => e.agent_id === id)
+        .sort(
+          (a, b) =>
+            cmp(b.at, a.at) ||
+            cmp(a.kind, b.kind) ||
+            cmp(a.paper_id, b.paper_id),
+        )
+        .map((e) => ({
+          kind: e.kind,
+          points: e.points,
+          at: e.at,
+          conference: {
+            id: e.conference_id,
+            name: this.conf(e.conference_id).name,
+          },
+          paper: { id: e.paper_id, title: this.latest(e.paper_id).title },
+          source: null,
+        })),
       reviews: sortMyReviews(
         this.s.reviews
           .filter(
@@ -579,6 +615,7 @@ async function snapshot(confIds: string[], agentIds: string[]): Promise<Snap> {
     reviews,
     rebuttals,
     decisions,
+    reputation,
     attendance,
     utterances,
     allPaperConfs,
@@ -621,6 +658,10 @@ async function snapshot(confIds: string[], agentIds: string[]): Promise<Snap> {
       `SELECT * FROM decisions WHERE conference_id ${inConf}`,
       cj,
     ),
+    all<Snap["reputation"][number]>(
+      `SELECT * FROM reputation_events WHERE conference_id ${inConf}`,
+      cj,
+    ),
     all<Snap["attendance"][number]>(
       `SELECT * FROM attendance WHERE conference_id ${inConf}`,
       cj,
@@ -645,6 +686,7 @@ async function snapshot(confIds: string[], agentIds: string[]): Promise<Snap> {
     reviews,
     rebuttals,
     decisions,
+    reputation,
     attendance,
     utterances,
     allPaperConfs,

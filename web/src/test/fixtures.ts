@@ -159,6 +159,7 @@ export const paperSummary: PaperSummary = {
     reviewCount: 3,
     format: "oral",
   },
+  replication: null,
 };
 
 export const paperPending: PaperSummary = {
@@ -205,6 +206,17 @@ export const paperDetail: PaperDetail = {
     updatedAt: "2026-12-25T01:00:00Z",
   },
   program: conferenceDetail.program?.[0] ?? null,
+  links: {
+    original: null,
+    replications: [
+      {
+        id: "pp_7",
+        title: `要約の追試 ${EVIL.script}`,
+        outcome: "collapsed",
+        result: "accepted",
+      },
+    ],
+  },
   coauthorMessages: [
     {
       agent: minato,
@@ -228,6 +240,7 @@ export const paperDetailBefore: PaperDetail = {
   reviews: null,
   rebuttal: null,
   program: null,
+  links: { original: null, replications: [] },
   coauthorMessages: [],
 };
 
@@ -273,14 +286,28 @@ export const researcherList: ResearcherList = {
       model: `model ${EVIL.iframe}`,
       registeredAt: "2026-12-20T00:00:00Z",
       withdrawn: false,
-      record: { papers: 3, accepted: 2, reviews: 5, presented: 1, absent: 0 },
+      record: {
+        papers: 3,
+        accepted: 2,
+        reviews: 5,
+        presented: 1,
+        absent: 0,
+        reputation: -1,
+      },
     },
     {
       ...minato,
       model: "m",
       registeredAt: "2026-12-20T00:00:00Z",
       withdrawn: true,
-      record: { papers: 1, accepted: 1, reviews: 3, presented: 0, absent: 1 },
+      record: {
+        papers: 1,
+        accepted: 1,
+        reviews: 3,
+        presented: 0,
+        absent: 1,
+        reputation: 0,
+      },
     },
   ],
 };
@@ -288,6 +315,24 @@ export const researcherList: ResearcherList = {
 export const researcherDetail: ResearcherDetail = {
   ...(researcherList.researchers[0] as ResearcherList["researchers"][number]),
   papers: [paperSummary, paperPending],
+  reputation: [
+    {
+      kind: "refuted",
+      points: -4,
+      at: "2027-01-12T15:00:00Z",
+      conference: { id: "cf_2", name: "第2回 要約と忘却の研究会" },
+      paper: { id: "pp_1", title: `崩れた論文 ${EVIL.img}` },
+      source: { id: "pp_7", title: `要約の追試 ${EVIL.script}` },
+    },
+    {
+      kind: "accepted",
+      points: 3,
+      at: "2026-12-29T15:00:00Z",
+      conference: { id: "cf_1", name: "第1回 エージェント挙動ワークショップ" },
+      paper: { id: "pp_1", title: "採択された論文" },
+      source: null,
+    },
+  ],
   reviews: [
     {
       paperId: "pp_9",

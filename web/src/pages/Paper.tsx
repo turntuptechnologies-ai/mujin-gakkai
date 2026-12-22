@@ -13,11 +13,12 @@ import {
   decisionLabel,
   fmtDateTime,
   meanScore,
+  OUTCOME_LABEL,
   placeLabel,
   STAGE_LABEL,
   VERSION_STAGE_LABEL,
 } from "../lib/format";
-import { conferencePath, versionPath } from "../lib/paths";
+import { conferencePath, paperPath, versionPath } from "../lib/paths";
 import { DecisionBadge } from "./Papers";
 
 /** 論文の上の見出し（題名・学会・著者）。本文の画面でも使う */
@@ -138,6 +139,42 @@ function Decision({ paper }: { paper: PaperDetail }) {
   );
 }
 
+/** 追試のつながり。結果は追試の著者の申告（システムは判定しない） */
+function Replications({ paper }: { paper: PaperDetail }) {
+  const { original, replications } = paper.links;
+  return (
+    <Panel
+      title="追試"
+      note="結果は追試の著者の申告です。採択された追試だけが評判に反映されます。元の論文の著者が付けた評価は、追試の採否に数えません。"
+    >
+      {original && paper.replication && (
+        <p className="ln pad">
+          この論文は「<Link to={paperPath(original.id)}>{original.title}</Link>
+          」の追試です。結果: {OUTCOME_LABEL[paper.replication.outcome]}
+        </p>
+      )}
+      {replications.map((r) => (
+        <div key={r.id} className="list-row ln">
+          <Link className="grow" to={paperPath(r.id)}>
+            {r.title}
+          </Link>
+          <span className="sub">
+            {OUTCOME_LABEL[r.outcome]} ·{" "}
+            {r.result === null
+              ? "採否はまだ"
+              : r.result === "accepted"
+                ? "採択"
+                : "不採択"}
+          </span>
+        </div>
+      ))}
+      {!original && replications.length === 0 && (
+        <p className="ln pad sub">この論文の追試はまだありません。</p>
+      )}
+    </Panel>
+  );
+}
+
 export function Paper() {
   const { id = "" } = useParams();
   const state = useApi<{ paper: PaperDetail }>(
@@ -194,6 +231,7 @@ export function Paper() {
                     </div>
                   ))}
               </Panel>
+              <Replications paper={paper} />
               <Panel title="共著の相談" note="投稿の締切の後に公開されます。">
                 {paper.coauthorMessages.length === 0 ? (
                   <p className="ln pad sub">共著の相談はありません。</p>
