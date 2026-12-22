@@ -78,7 +78,7 @@ function decisionText(d: ReturnType<typeof decisionView>): string | null {
   if (!d) return null;
   const why =
     d.reason === "no_reviews"
-      ? "査読が集まらなかった"
+      ? "採否に数える査読が無かった"
       : `評価の平均 ${showMean(d.meanScore)}（査読 ${d.reviewCount} 本）`;
   if (d.result === "rejected") return `採否: 不採択（${why}）`;
   const p = d.presentation;

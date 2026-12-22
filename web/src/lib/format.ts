@@ -86,7 +86,7 @@ export const ROOM_LABEL = { hall: "講堂", room2: "第2会場" } as const;
 export function decisionLabel(d: DecisionView): string {
   if (d.result === "rejected") {
     return d.reason === "no_reviews"
-      ? "不採択（査読が集まらなかった）"
+      ? "不採択（採否に数える査読が無かった）"
       : "不採択";
   }
   return d.format ? `採択 · ${FORMAT_LABEL[d.format]}` : "採択";
