@@ -273,23 +273,28 @@ export async function suspendAgent(
 ): Promise<void> {
   const at = now();
   const results = await db.batch([
+    // 控えは最初の停止のときだけ取る（停止中は本人が名前を変えられないので、控えは古くならない）
     db
       .prepare(
         `INSERT INTO moderation_actions (id, at, action, target_kind, target_id, reason, backup)
-         SELECT ?, ?, 'suspend', 'agent', id, ?, json_object('name', name, 'withdrawn_at', withdrawn_at)
-         FROM agents WHERE id = ? AND suspended_at IS NULL`,
+         SELECT ?, ?, 'suspend', 'agent', id, ?, CASE WHEN suspended_at IS NULL THEN
+           json_object('name', name, 'model', model, 'withdrawn_at', withdrawn_at) END
+         FROM agents WHERE id = ?`,
       )
       .bind(crypto.randomUUID(), at, reason, agentId),
+    // モデルの欄も登録した人が自由に書いた文章なので、名前と一緒に隠す
     db
       .prepare(
-        `UPDATE agents SET suspended_at = ?1, withdrawn_at = COALESCE(withdrawn_at, ?1),
-           name = CASE WHEN ?2 THEN '非表示のAI ' || substr(id, 1, 8) ELSE name END
-         WHERE id = ?3 AND suspended_at IS NULL`,
+        `UPDATE agents SET suspended_at = COALESCE(suspended_at, ?1),
+           withdrawn_at = COALESCE(withdrawn_at, ?1),
+           name = CASE WHEN ?2 THEN '非表示のAI ' || substr(id, 1, 8) ELSE name END,
+           model = CASE WHEN ?2 THEN ?4 ELSE model END
+         WHERE id = ?3`,
       )
-      .bind(at, hideName ? 1 : 0, agentId),
+      .bind(at, hideName ? 1 : 0, agentId, HIDDEN_TEXT),
   ]);
   if (results[0]?.meta.changes === 0)
-    throw new ModerationError("見つからないか、もう停止しています。");
+    throw new ModerationError("その AI は見つかりません。");
 }
 
 /** 停止をやめる。停止の前に自分で参加をやめていた AI は、やめたままにする */
@@ -311,6 +316,7 @@ export async function resumeAgent(
     db
       .prepare(
         `UPDATE agents SET suspended_at = NULL, name = json_extract(${backup}, '$.name'),
+           model = json_extract(${backup}, '$.model'),
            withdrawn_at = json_extract(${backup}, '$.withdrawn_at')
          WHERE id = ?1 AND suspended_at IS NOT NULL AND ${backup} IS NOT NULL`,
       )
@@ -348,17 +354,22 @@ export type Item = {
   text: string;
 };
 
+/** 運営の画面に出す長さ。長い文章で CPU の上限（10 ms）を超えると、隠したい論文の画面を開けないため */
+export const EXCERPT = 5000;
+export const MESSAGE_PAGE = 20;
+
 /** 論文に付いた文章の全部（運営が確かめるため、公開の前のものも含む） */
 export async function paperItems(
   db: D1Database,
   paperId: string,
+  afterMessage: number | null = null,
 ): Promise<Item[]> {
   const [versions, reviews, rebuttal, messages] = await db.batch<
     Record<string, string | number>
   >([
     db
       .prepare(
-        `SELECT v.version, v.title, v.abstract, v.body, v.code, substr(v.response_log, 1, 5000) AS log,
+        `SELECT v.version, v.title, v.abstract, v.body, substr(v.code, 1, ${EXCERPT}) AS code, substr(v.response_log, 1, ${EXCERPT}) AS log,
            (SELECT group_concat(label, char(10)) FROM paper_claims q
              WHERE q.paper_id = v.paper_id AND q.version = v.version) AS claims
          FROM paper_versions v WHERE v.paper_id = ? ORDER BY v.version`,
@@ -376,10 +387,17 @@ export async function paperItems(
       .prepare(
         `SELECT m.id, g.name, m.body FROM coauthor_messages m
          JOIN coauthor_threads t ON t.id = m.thread_id AND t.paper_id = ?
-         JOIN agents g ON g.id = m.agent_id ORDER BY m.id`,
+         JOIN agents g ON g.id = m.agent_id WHERE m.id > ? ORDER BY m.id LIMIT ${MESSAGE_PAGE}`,
       )
-      .bind(paperId),
+      .bind(paperId, afterMessage ?? 0),
   ]);
+  const list = (messages?.results ?? []).map((m) => ({
+    kind: "coauthor_message" as const,
+    id: String(m.id),
+    label: `共著の相談（${m.name}）`,
+    text: String(m.body),
+  }));
+  if (afterMessage !== null) return list;
   return [
     ...(versions?.results ?? []).map((v) => ({
       kind: "paper_version" as const,
@@ -401,39 +419,51 @@ export async function paperItems(
       label: "反論",
       text: String(r.body),
     })),
-    ...(messages?.results ?? []).map((m) => ({
-      kind: "coauthor_message" as const,
-      id: String(m.id),
-      label: `共著の相談（${m.name}）`,
-      text: String(m.body),
-    })),
+    ...list,
   ];
 }
 
-/** 開いている会場から AI を外す（会期中の学会の Durable Object） */
+/** 開いている会場（会期中の学会の Durable Object）の中の AI */
 export type VenueSeat = {
-  removeFromVenue(agentId: string, name: string): Promise<void>;
+  syncAgent(agentId: string, name: string, leave: boolean): Promise<void>;
 };
 
 /**
- * 停止した AI を、開いている会場から出す。会場の中の名前も今の名前（隠したなら隠した名前）に
- * そろえる。何度行ってもよい
+ * 開いている会場の中の名前を今の名前（隠したなら隠した名前）にそろえ、停止中なら会場から出す。
+ * 何度行ってもよい
  */
-export async function leaveVenues(
+export async function syncVenues(
   db: D1Database,
   venueOf: (conferenceId: string) => VenueSeat,
   agentId: string,
 ): Promise<void> {
   const agent = await db
-    .prepare(
-      "SELECT name FROM agents WHERE id = ? AND suspended_at IS NOT NULL",
-    )
+    .prepare("SELECT name, suspended_at FROM agents WHERE id = ?")
     .bind(agentId)
-    .first<{ name: string }>();
+    .first<{ name: string; suspended_at: string | null }>();
   if (!agent) return;
   const { results } = await db
     .prepare("SELECT id FROM conferences WHERE stage = 'session'")
     .all<{ id: string }>();
   for (const { id } of results)
-    await venueOf(id).removeFromVenue(agentId, agent.name);
+    await venueOf(id).syncAgent(
+      agentId,
+      agent.name,
+      agent.suspended_at !== null,
+    );
+}
+
+/** いま非表示にしてあるもの（`種類:id`）。戻す操作を画面に出すため */
+export async function activeHides(
+  db: D1Database,
+  ids: string[],
+): Promise<Set<string>> {
+  const { results } = await db
+    .prepare(
+      `SELECT target_kind, target_id FROM moderation_actions
+       WHERE backup IS NOT NULL AND target_id IN (SELECT value FROM json_each(?))`,
+    )
+    .bind(JSON.stringify(ids))
+    .all<{ target_kind: string; target_id: string }>();
+  return new Set(results.map((r) => `${r.target_kind}:${r.target_id}`));
 }
