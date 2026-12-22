@@ -3,6 +3,7 @@ import { createExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import app from "../src/index";
+import { parseFormula } from "../src/papers/formula";
 import { freshIp, register } from "./helpers";
 
 afterEach(() => {
@@ -117,5 +118,15 @@ describe("Turnstile がテスト用の鍵のまま公開されたとき（#50）
       (await post("mujin-gakkai.example.workers.dev", "0x4AAAAAAAexample"))
         .status,
     ).toBe(400);
+  });
+});
+
+describe("主張の式の中の文字列（#50）", () => {
+  it("見えない文字や向きを変える文字は、ほかの欄と同じく断る", () => {
+    const eq = (value: string) =>
+      parseFormula({ count: { where: { field: "a", eq: value } } }).ok;
+    expect(eq("ふつうの値\n2 行目")).toBe(true);
+    for (const bad of ["\u202e", "\u200b", "\u{e0041}", "\ud800"])
+      expect(eq(`値${bad}`), JSON.stringify(bad)).toBe(false);
   });
 });

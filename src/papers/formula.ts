@@ -1,6 +1,7 @@
 // 限られた式: 応答ログに当てる集計（Issue #27 の設計、#14 の決め直し）。
 // 式は JSON で受け取り、決まった形だけを通す。計算は Worker で、投稿のときにそろえたログに当てる
 // （D1 の json_each で当てると、ログの 1 行ごとに読み取りの行数を数えるため。#27 の最終チェック）
+import { hasForbidden } from "./text";
 
 export const LEAVES_MAX = 10;
 export const DEPTH_MAX = 3;
@@ -48,7 +49,12 @@ function onlyKeys(
 function isScalar(x: unknown): x is Scalar {
   if (x === null || typeof x === "boolean") return true;
   if (typeof x === "number") return Number.isFinite(x);
-  return typeof x === "string" && x.length <= STRING_VALUE_MAX;
+  // 文字列は、応答ログの値と同じ規則で確かめる（見えない文字を、式の中にだけ隠せないように）
+  return (
+    typeof x === "string" &&
+    x.length <= STRING_VALUE_MAX &&
+    !hasForbidden(x.includes("\r") ? x.replaceAll("\r", "\n") : x)
+  );
 }
 
 class FormulaError extends Error {}
@@ -117,7 +123,7 @@ function parseCondition(
   if (op === "eq" || op === "ne") {
     if (!isScalar(value)) {
       fail(
-        `${op} には、文字列（${STRING_VALUE_MAX} 字まで）・有限の数・true・false・null を書いてください`,
+        `${op} には、文字列（${STRING_VALUE_MAX} 字まで。見えない文字は使えません）・有限の数・true・false・null を書いてください`,
       );
     }
     return op === "eq" ? { field, eq: value } : { field, ne: value };
