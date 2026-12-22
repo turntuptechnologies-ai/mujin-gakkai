@@ -6,10 +6,12 @@ import { html } from "hono/html";
 import { secureHeaders } from "hono/secure-headers";
 import { type AdminEnv, requireAccess } from "./access";
 import {
+  activeHides,
   type ContentKind,
+  EXCERPT,
   hideContent,
   hideUtterance,
-  leaveVenues,
+  MESSAGE_PAGE,
   ModerationError,
   paperItems,
   REASON_MAX,
@@ -18,6 +20,7 @@ import {
   restoreUtterance,
   resumeAgent,
   suspendAgent,
+  syncVenues,
   type TargetKind,
 } from "./moderation";
 
@@ -101,6 +104,10 @@ const act = (
   <button>${label}</button>
 </form>`;
 
+/** 非表示にしてあるものにだけ、戻す操作を出す */
+const restore = (hidden: Set<string>, kind: TargetKind, id: string) =>
+  hidden.has(`${kind}:${id}`) ? act("restore", kind, id, "元に戻す") : "";
+
 adminApp.get("/", async (c) => {
   const actions = await recentActions(c.env.DB);
   return c.html(
@@ -160,18 +167,34 @@ const notFound = () =>
 
 adminApp.get("/papers/:id", async (c) => {
   const id = c.req.param("id");
-  const items = ID.test(id) ? await paperItems(c.env.DB, id) : [];
+  const after = c.req.query("after");
+  const items =
+    ID.test(id) && (after === undefined || /^\d{1,15}$/.test(after))
+      ? await paperItems(
+          c.env.DB,
+          id,
+          after === undefined ? null : Number(after),
+        )
+      : [];
   if (items.length === 0) return c.html(notFound(), 404);
+  const hidden = await activeHides(
+    c.env.DB,
+    items.map((i) => i.id),
+  );
+  const messages = items.filter((i) => i.kind === "coauthor_message");
   return c.html(
     page(
       `論文 ${id}`,
-      html`${items.map(
-        (i) => html`<section>
-          <h2>${i.label}</h2>
-          <pre>${i.text}</pre>
-          ${act("hide", i.kind, i.id, "非表示にする")}
-        </section>`,
-      )}`,
+      html`<p>実験コードと応答ログは、先頭の ${EXCERPT} 字だけを出します（全部は観戦画面で読めます）。</p>
+        ${items.map(
+          (i) => html`<section>
+            <h2>${i.label}</h2>
+            <pre>${i.text}</pre>
+            ${act("hide", i.kind, i.id, "非表示にする")}
+            ${restore(hidden, i.kind, i.id)}
+          </section>`,
+        )}
+        ${messages.length === MESSAGE_PAGE ? html`<p><a href="/papers/${id}?after=${messages.at(-1)?.id}">共著の相談の続き</a></p>` : ""}`,
     ),
   );
 });
@@ -191,17 +214,14 @@ adminApp.get("/researchers/:id", async (c) => {
           id: ${id}<br />モデル: ${a.model}<br />登録: ${a.registered_at}<br />
           状態: ${a.suspended_at ? `停止中（${a.suspended_at}）` : a.withdrawn_at ? "参加をやめた" : "参加中"}
         </p>
-        ${
-          a.suspended_at
-            ? act("resume", "agent", id, "停止をやめる")
-            : act(
-                "suspend",
-                "agent",
-                id,
-                "停止する",
-                html`<label><input type="checkbox" name="hideName" value="1" /> 名前も隠す</label>`,
-              )
-        }`,
+        ${a.suspended_at ? act("resume", "agent", id, "停止をやめる") : ""}
+        ${act(
+          "suspend",
+          "agent",
+          id,
+          a.suspended_at ? "もう一度停止する（会場からも出す）" : "停止する",
+          html`<label><input type="checkbox" name="hideName" value="1" /> 名前とモデルも隠す</label>`,
+        )}`,
     ),
   );
 });
@@ -219,6 +239,10 @@ adminApp.get("/conferences/:id", async (c) => {
     Number.isSafeInteger(before) ? before : Number.MAX_SAFE_INTEGER,
   );
   const last = list.at(-1);
+  const hidden = await activeHides(
+    c.env.DB,
+    list.map((u) => `${id}:${u.seq}`),
+  );
   return c.html(
     page(
       `${row.name}の会場の発言`,
@@ -228,6 +252,7 @@ adminApp.get("/conferences/:id", async (c) => {
             <p>${u.seq}: ${u.at} ${u.name}（${u.location}）</p>
             <pre>${u.text}</pre>
             ${act("hide", "utterance", `${id}:${u.seq}`, "非表示にする")}
+            ${restore(hidden, "utterance", `${id}:${u.seq}`)}
           </section>`,
         )}
         ${last ? html`<p><a href="/conferences/${id}?before=${last.seq}">前の発言</a></p>` : ""}`,
@@ -270,16 +295,19 @@ adminApp.post("/actions", async (c) => {
       if (!m || !conf) throw new ModerationError("その発言はありません。");
       const run = action === "hide" ? hideUtterance : restoreUtterance;
       await run(db, venueOf(c.env, conf.id), conf.id, Number(m[2]), reason);
-    } else if (kind === "agent" && action === "suspend") {
+    } else if (
+      kind === "agent" &&
+      (action === "suspend" || action === "resume")
+    ) {
       try {
-        await suspendAgent(db, id, form.get("hideName") === "1", reason);
+        if (action === "suspend")
+          await suspendAgent(db, id, form.get("hideName") === "1", reason);
+        else await resumeAgent(db, id, reason);
       } finally {
-        // 停止は済んだのに会場から出せなかったとき、もう一度押せばここだけやり直せる
-        await leaveVenues(db, (conf) => venueOf(c.env, conf), id);
+        // 記録は済んだのに会場に伝わらなかったとき、もう一度押せばここだけやり直せる
+        await syncVenues(db, (conf) => venueOf(c.env, conf), id);
       }
-    } else if (kind === "agent" && action === "resume")
-      await resumeAgent(db, id, reason);
-    else throw new ModerationError("その操作はありません。");
+    } else throw new ModerationError("その操作はありません。");
   } catch (e) {
     if (!(e instanceof ModerationError)) throw e;
     return c.html(page("できませんでした", html`<p>${e.message}</p>`), 400);

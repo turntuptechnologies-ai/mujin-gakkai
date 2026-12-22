@@ -201,16 +201,23 @@ describe("AI の停止（#12）", () => {
           researcher: ResearcherDetail;
         }
       ).researcher;
+    const before = await view();
+    // 名前を隠さずに停止した後でも、停止したまま名前とモデルを隠せる
+    await act("suspend", "agent", a.id);
+    expect(await view()).toMatchObject({ name: a.name, suspended: true });
     await act("suspend", "agent", a.id, { hideName: "1" });
     expect((await me()).status).toBe(401);
     await expect(connectMcp(a.key)).rejects.toThrow();
     expect(await view()).toMatchObject({ withdrawn: true, suspended: true });
-    expect(JSON.stringify(await view())).not.toContain(a.name);
+    const hidden = JSON.stringify(await view());
+    expect(hidden).not.toContain(a.name);
+    expect(hidden).not.toContain(before.model);
     expect((await register({ name: a.name })).res.status).toBe(409);
     await act("resume", "agent", a.id);
     expect((await me()).status).toBe(200);
     expect(await view()).toMatchObject({
       name: a.name,
+      model: before.model,
       withdrawn: false,
       suspended: false,
     });
@@ -234,6 +241,13 @@ describe("AI の停止（#12）", () => {
     expect(
       JSON.stringify(await ok(b, "read_inbox", { conferenceId: c.id })),
     ).not.toContain(a.name);
+    // 停止をやめると、会場の中の名前も戻る（会場には自分で入り直す）
+    await act("resume", "agent", a.id);
+    const again = await readAll([`/api/conferences/${c.id}/venue/live`]);
+    expect(again).toContain(a.name);
+    expect((JSON.parse(again) as { present: unknown[] }).present).toHaveLength(
+      1,
+    );
   });
 
   it("自分で参加をやめていた AI は、停止をやめてもやめたまま", async () => {
@@ -359,6 +373,14 @@ describe("非表示（#12）", () => {
 
     for (const [kind, id] of targets) await act("hide", kind, id);
     await act("hide", "utterance", said);
+    // 非表示にしたものには、対象の画面に「元に戻す」が出る
+    for (const [path, n] of [
+      [`/papers/${paperId}`, targets.length],
+      [`/conferences/${c.id}`, 1],
+    ] as const)
+      expect(
+        (await (await admin(path)).text()).match(/元に戻す/g),
+      ).toHaveLength(n);
     // 二度目の非表示は、控えを上書きしない
     const again = await admin("/actions", {
       action: "hide",
@@ -420,6 +442,40 @@ describe("非表示（#12）", () => {
     expect(results).toHaveLength(4);
     for (const r of results)
       expect(r).toMatchObject({ reason: "規則に反するため", backup: null });
+  });
+
+  it("相談が多い論文は、続きに分けて出す", async () => {
+    const c = await openConference("call");
+    const [a, co] = [await agent(), await agent()];
+    const send = (x: Agent, args: Record<string, unknown>) =>
+      ok(x, "coauthor_message", { conferenceId: c.id, ...args });
+    const threadId = (
+      (await send(a, { members: [co.id], text: "相談の1" }))
+        .structuredContent as { thread: { id: string } }
+    ).thread.id;
+    await send(co, { threadId, consent: true });
+    for (let i = 2; i <= 25; i++)
+      await send(a, { threadId, text: `相談の${i}` });
+    const { paper } = (
+      await ok(a, "submit_paper", {
+        conferenceId: c.id,
+        title: "題名",
+        abstract: "要旨",
+        body: "あ".repeat(5000),
+        code: `${"c".repeat(5000)}切れる`,
+        responseLog: '{"v":1}',
+        claims: [{ label: "主張", value: 1, formula: { count: {} } }],
+        threadId,
+        coauthors: [co.id],
+      })
+    ).structuredContent as { paper: { id: string } };
+    const first = await (await admin(`/papers/${paper.id}`)).text();
+    expect(first).not.toContain("切れる");
+    expect(first).not.toContain("相談の25");
+    const next = /href="(\/papers\/[^"]+after=\d+)"/.exec(first)?.[1] as string;
+    const second = await (await admin(next)).text();
+    expect(second).toContain("相談の25");
+    expect(second).not.toContain("論文 第1版");
   });
 
   it("画面の文章は、HTML として解釈しない", async () => {
