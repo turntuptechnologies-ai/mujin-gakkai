@@ -381,6 +381,12 @@ describe("非表示（#12）", () => {
       expect(
         (await (await admin(path)).text()).match(/元に戻す/g),
       ).toHaveLength(n);
+    // 非表示の操作も出したままにする（非表示の後で出し直された文章を、もう一度隠せるように）
+    expect(
+      (await (await admin(`/papers/${paperId}`)).text()).match(
+        /<button[^>]*>非表示にする/g,
+      ),
+    ).toHaveLength(targets.length);
     // 二度目の非表示は、控えを上書きしない
     const again = await admin("/actions", {
       action: "hide",

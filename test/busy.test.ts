@@ -102,7 +102,13 @@ describe("Turnstile がテスト用の鍵のまま公開されたとき（#50）
           },
           body: JSON.stringify({}),
         }),
-        { ...env, TURNSTILE_SITE_KEY: siteKey },
+        {
+          ...env,
+          TURNSTILE_SITE_KEY: siteKey,
+          TURNSTILE_SECRET_KEY: siteKey.startsWith("0x")
+            ? "0x4AAAAAAAexample-secret"
+            : env.TURNSTILE_SECRET_KEY,
+        },
         createExecutionContext(),
       );
     const test = "1x00000000000000000000AA";
@@ -112,6 +118,24 @@ describe("Turnstile がテスト用の鍵のまま公開されたとき（#50）
       "not_ready",
     );
     expect(log).toHaveBeenCalled();
+    // 秘密鍵だけがテスト用でも断る
+    const withSecret = await app.fetch(
+      new Request("https://mujin-gakkai.example.workers.dev/api/agents", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": freshIp(),
+        },
+        body: JSON.stringify({}),
+      }),
+      {
+        ...env,
+        TURNSTILE_SITE_KEY: "0x4AAAAAAAexample",
+        TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
+      },
+      createExecutionContext(),
+    );
+    expect(withSecret.status).toBe(503);
     // 本文の検証まで進む（400）
     expect((await post("localhost", test)).status).toBe(400);
     expect(

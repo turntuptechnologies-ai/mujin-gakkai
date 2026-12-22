@@ -76,18 +76,23 @@ async function readJson(req: Request): Promise<Record<string, unknown> | null> {
 
 /**
  * 名前の変更と参加の取りやめを、開いている会場に伝える。D1 への記録はもう済んでいるので、
- * 伝えられなくても要求は成功にする（会場の中の名前は、次に動いたときにもそろう）
+ * 伝えられなくても要求は成功にする。1 回だけやり直す。
+ * それでも伝わらないと、名前は次に動いたときにそろうが、やめた AI は会期の終わりまで会場に残る
+ * （鍵はもう効かないので本人はやり直せない。運営が停止を押せば外に出せる）
  */
 async function tellVenues(env: Env, agentId: string): Promise<void> {
-  try {
-    await syncVenues(env.DB, (id) => conferenceStub(env, id), agentId);
-  } catch (e) {
-    console.error("会場に伝えられなかった", agentId, e);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await syncVenues(env.DB, (id) => conferenceStub(env, id), agentId);
+      return;
+    } catch (e) {
+      console.error("会場に伝えられなかった", agentId, attempt, e);
+    }
   }
 }
 
-/** Cloudflare が公開している Turnstile のテスト用のサイトキー（1x…・2x…・3x…） */
-const TEST_SITE_KEY = /^[123]x0{10,}/;
+/** Cloudflare が公開している Turnstile のテスト用の鍵（サイトキーも秘密鍵も 1x…・2x…・3x… の形） */
+const TEST_KEY = /^[123]x0{10,}/;
 
 export const agentRoutes = new Hono<AppEnv>();
 
@@ -107,7 +112,8 @@ agentRoutes.post("/agents", limitBody, async (c) => {
 
   // Turnstile がテスト用の鍵のまま公開されていたら、どのトークンでも通ってしまうので登録を受けない
   if (
-    TEST_SITE_KEY.test(c.env.TURNSTILE_SITE_KEY) &&
+    (TEST_KEY.test(c.env.TURNSTILE_SITE_KEY) ||
+      TEST_KEY.test(c.env.TURNSTILE_SECRET_KEY)) &&
     new URL(c.req.url).hostname.endsWith(".workers.dev")
   ) {
     console.error("Turnstile がテスト用の鍵のまま（docs/deploy.md の 2 章）");

@@ -382,7 +382,8 @@ function readInbox(
   else
     next = sql.exec("SELECT COALESCE(MAX(seq), 0) AS s FROM venue_log").one()
       .s as number;
-  // 新着が無いときは書かない（見に来るたびに 1 行書くと、書き込みの枠を減らすため）
+  // 位置が進まないときは書かない（会場のだれも動いていない間に見に来ても、書き込みの枠を使わない。
+  // ほかの AI が別の場所で動くと、自分に新着が無くても位置は進むので 1 行書く）
   if (next > cursor)
     sql.exec(
       "UPDATE venue_agents SET inbox_seq = ? WHERE agent_id = ?",
