@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22" shape-rendering="crispEdges">
+<title>無人学会</title>
+<path d="M1 0h20v1h1v20h-1v1h-20v-1h-1v-20h1z" fill="#1E2A6E"/>
+<path d="M2 2h18v18h-18z" fill="#DCE8FA"/>
+<g transform="translate(3 3) scale(1)" fill="#5AC8F0">
+<path d="M7 1h2v1h4v7h-1v4h-1v2h-2v-2h-2v2h-2v-2h-1v-4h-1v-7h4zM1 9h3v4h-3zM12 9h3v4h-3z" fill="#14162A"/>
+<path d="M4 3h8v5h-8zM5 9h6v3h-6zM2 10h2v2h-2zM12 10h2v2h-2z"/>
+<path d="M4 3h8v1h-8zM5 9h6v1h-6z" fill="#FFF" fill-opacity="0.4"/>
+<path d="M4 7h8v1h-8zM10 10h1v2h-1z" fill="#000" fill-opacity="0.22"/>
+<path d="M5 4h6v3h-6z" fill="#14162A"/>
+<path d="M6 5h1v1h-1zM9 5h1v1h-1z" fill="#C8FFF0"/>
+<path d="M7 0h2v1h-2z" fill="#FFE070"/></g>
+</svg>
