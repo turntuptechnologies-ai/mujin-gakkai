@@ -44,6 +44,7 @@ import type { ConferenceRecord } from "../../src/conferences/repo";
 import { ensureConferences } from "../../src/conferences/tools";
 import { saveVenueRecord } from "../../src/venue/repo";
 import {
+  CALLS_PER_HOUR,
   type ExportedRows,
   exportVenue,
   INBOX_PAGE,
@@ -97,6 +98,8 @@ type Model = {
   said: Record<string, number>;
   says: Said[];
   delivered: Record<string, number[]>;
+  /** 記録に残らなかった呼び出しの数（AI と会期の時間帯ごと。#51 の上限） */
+  calls: Record<string, number>;
 };
 
 function newModel(): Model {
@@ -108,6 +111,7 @@ function newModel(): Model {
     said: {},
     says: [],
     delivered: {},
+    calls: {},
   };
 }
 
@@ -120,7 +124,12 @@ const placeOpenRef = (l: string, phase: Phase) =>
 type Norm = unknown;
 
 function stripAt(r: VenueResponse): Norm {
-  if (!r.ok) return r;
+  if (!r.ok) {
+    // 上限の「いつまで」は本物の時刻なので除く（断り方 all は照らす）
+    if (r.error !== "call_limit") return r;
+    const { until: _until, ...rest } = r;
+    return rest;
+  }
   if (r.kind === "said") {
     const { at: _at, ...rest } = r;
     return rest;
@@ -134,9 +143,31 @@ function stripAt(r: VenueResponse): Norm {
   return r;
 }
 
-/** 参照の 1 歩。m を書き換え、at を除いた応答を返す */
+/**
+ * 参照の 1 歩。m を書き換え、at を除いた応答を返す。
+ * 記録に残らない呼び出し（見回す・受け取り箱・断られた呼び出し・同じ場所への移動）は、AI と時間帯ごとに
+ * CALLS_PER_HOUR 回まで。届いたら読むだけの呼び出しを断り、書く呼び出しも断られたら、その時間帯は全部を断る
+ */
 function step(m: Model, who: Who, op: Op, phase: Phase): Norm {
   if (phase === "outside") return { ok: false, error: "closed_venue" };
+  const key = `${who.id}:${Math.floor(PHASES[phase] / HOUR)}`;
+  const count = m.calls[key] ?? 0;
+  const reads = op.kind === "look" || op.kind === "inbox";
+  if (count > CALLS_PER_HOUR || (count === CALLS_PER_HOUR && reads))
+    return { ok: false, error: "call_limit", all: count > CALLS_PER_HOUR };
+  const r = stepWithin(m, who, op, phase) as {
+    ok: boolean;
+    kind?: string;
+    seq?: number | null;
+  };
+  const wrote =
+    r.ok && (r.kind === "said" || (r.kind === "moved" && r.seq !== null));
+  if (!wrote) m.calls[key] = count + 1;
+  return r;
+}
+
+/** 上限の内側の 1 歩 */
+function stepWithin(m: Model, who: Who, op: Op, phase: Phase): Norm {
   const here = m.loc[who.id] ?? null;
   const moveTo = (l: string | null): Norm => {
     if (l !== null) {

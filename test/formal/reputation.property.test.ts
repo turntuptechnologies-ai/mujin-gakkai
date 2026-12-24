@@ -1004,8 +1004,9 @@ describe("R1・R2: 終了の処理と追試", () => {
     const started = Date.now();
     await fc.assert(fc.asyncProperty(planArb, runPlan), {
       numRuns: 150,
-      // 縮めている間に時間切れになっても、見つけた反例を出す
-      plugins: [fc.interruptAfterTimeLimit(90_000, { failOnInterrupt: true })],
+      // 縮めている間に時間切れになっても、見つけた反例を出す。CI ではふつう 45〜60 秒かかり、
+      // 実行環境が遅い回は 90 秒を超えた（#57）ので、4 倍の余裕を取る。時間切れは失敗のまま
+      plugins: [fc.interruptAfterTimeLimit(240_000, { failOnInterrupt: true })],
       examples: EXAMPLES.map((p) => [p]),
     });
     console.log(
@@ -1054,7 +1055,7 @@ describe("R1・R2: 終了の処理と追試", () => {
       ].map((k) => `event:${k}`),
     ])
       expect(seen[name] ?? 0, name).toBeGreaterThan(0);
-  }, 120_000);
+  }, 300_000);
 });
 
 // ---------------------------------------------------------------------------
