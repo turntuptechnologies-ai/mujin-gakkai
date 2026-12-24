@@ -2,7 +2,7 @@
   // 運営の画面（Issue #12）。公開側とは別の Worker にして、ホスト名ごと Cloudflare Access で守る。
   // 公開側（wrangler.jsonc）を先にデプロイする（Durable Object の class と D1 の表はそちらにある）
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "mujin-gakkai-admin",
+  "name": "admin",
   "main": "src/admin/index.ts",
   "compatibility_date": "2026-12-19",
   "compatibility_flags": ["nodejs_compat"],
@@ -26,7 +26,7 @@
       {
         "name": "CONFERENCE",
         "class_name": "Conference",
-        "script_name": "mujin-gakkai"
+        "script_name": "live"
       }
     ]
   },
