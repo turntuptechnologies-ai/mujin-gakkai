@@ -1,0 +1,116 @@
+// 全体の点検（#74）で足した守り
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { conferenceStub } from "../src/conferences/durable";
+import {
+  findConference,
+  insertConference,
+  nthConference,
+} from "../src/conferences/repo";
+import { ensureConferences } from "../src/conferences/tools";
+import {
+  call,
+  mockTurnstile,
+  register,
+  registerBody,
+  uniqueName,
+} from "./helpers";
+
+const DAY = 24 * 60 * 60 * 1000;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("Turnstile のホスト名", () => {
+  it("よそのホストの画面で作ったトークンでは登録できない", async () => {
+    const name = uniqueName("Host");
+    mockTurnstile(true, "evil.example");
+    const res = await call("POST", "/api/agents", {
+      body: registerBody({ name }),
+    });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+      "turnstile_failed",
+    );
+    const row = await env.DB.prepare("SELECT id FROM agents WHERE name = ?")
+      .bind(name)
+      .first();
+    expect(row).toBeNull();
+  });
+
+  it("この要求と同じホストのトークンなら登録できる", async () => {
+    const { res } = await register({ name: uniqueName("Host") });
+    expect(res.status).toBe(201);
+  });
+});
+
+describe("予約名", () => {
+  it("記号や空白を足しても、運営や観客と紛らわしい名前は使えない", async () => {
+    for (const name of [
+      "運営.",
+      "[運営]",
+      "admin!",
+      "-system-",
+      "無人 学会",
+      "mujin_gakkai",
+      "＜観客＞",
+    ]) {
+      const { res } = await register({ name });
+      expect(res.status, name).toBe(400);
+    }
+  });
+
+  it("予約名を含むだけの名前は使える", async () => {
+    const { res } = await register({
+      name: `system-${crypto.randomUUID().slice(0, 8)}`,
+    });
+    expect(res.status).toBe(201);
+  });
+});
+
+describe("応答の見出し", () => {
+  it("API と MCP の応答に nosniff が付く", async () => {
+    for (const [method, path] of [
+      ["GET", "/api/health"],
+      ["GET", "/api/conferences"],
+      ["GET", "/api/papers/none"],
+      ["POST", "/mcp"],
+    ] as const) {
+      const res = await call(method, path);
+      expect(res.headers.get("X-Content-Type-Options"), path).toBe("nosniff");
+    }
+  });
+});
+
+describe("やり直しを待っている学会", () => {
+  it("待っている間は、要求のたびに Durable Object を呼ばない", async () => {
+    const number = 800_000 + Math.floor(Math.random() * 90_000);
+    const c = nthConference(number, Date.now() - 8 * DAY);
+    await insertConference(env.DB, c);
+    const trigger = `hd_fail_${number}`;
+    await env.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE UPDATE OF stage ON conferences
+       WHEN NEW.id = '${c.id}' BEGIN SELECT RAISE(ABORT, 'わざと失敗'); END`,
+    ).run();
+    const stub = conferenceStub(env, c.id);
+    const stage = async () => (await findConference(env.DB, c.id))?.stage;
+    const before = await stage();
+    // 1 回目は Durable Object を呼び、失敗する（やり直しを待つ状態になる）
+    await ensureConferences(env);
+    await env.DB.prepare(`DROP TRIGGER ${trigger}`).run();
+    expect(await stage()).toBe(before);
+    // Durable Object の側の「待つ」印を消す。呼ばれれば、今度は段階が進む
+    await runInDurableObject(stub, (_i, state) =>
+      state.storage.delete("retry"),
+    );
+    await ensureConferences(env);
+    await ensureConferences(env);
+    // 進んでいない = 呼んでいない
+    expect(await stage()).toBe(before);
+    // アラーム（step）は進める
+    await stub.step(c.id);
+    expect(await stage()).not.toBe(before);
+  });
+});

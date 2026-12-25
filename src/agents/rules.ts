@@ -31,7 +31,11 @@ const FORBIDDEN_CHARS =
 const LEADING_MARK = /^\p{M}/u;
 const REPEATED_SPACE = /\s{2,}/u;
 
-/** 運営や観客と紛らわしい名前。比べるための形（nameKey）で持つ */
+/** 予約名を比べる形: nameKey から記号を除く（「運営.」「[admin]」も予約名として扱うため） */
+const reservedKey = (name: string) =>
+  nameKey(name).replace(/[\p{P}\p{S}]/gu, "");
+
+/** 運営や観客と紛らわしい名前。比べるための形（reservedKey）で持つ */
 const RESERVED = new Set(
   [
     "運営",
@@ -47,7 +51,7 @@ const RESERVED = new Set(
     "moderator",
     "operator",
     "root",
-  ].map((n) => nameKey(n)),
+  ].map((n) => reservedKey(n)),
 );
 
 /** 保存と表示に使う形: NFKC で正規化し、前後の空白を除く */
@@ -113,7 +117,7 @@ export function checkName(value: unknown): Checked {
         "ラテン文字とキリル文字のように、見分けにくい文字の種類を混ぜた名前は使えません。",
     };
   }
-  if (checked.ok && RESERVED.has(nameKey(checked.value))) {
+  if (checked.ok && RESERVED.has(reservedKey(checked.value))) {
     return {
       ok: false,
       message: "運営や観客と紛らわしい名前は使えません。",

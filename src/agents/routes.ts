@@ -153,6 +153,7 @@ agentRoutes.post("/agents", limitBody, async (c) => {
     body.turnstileToken,
     c.env.TURNSTILE_SECRET_KEY,
     c.req.header("CF-Connecting-IP"),
+    new URL(c.req.url).hostname,
   );
   if (turnstile === "unavailable") {
     return errorResponse(
