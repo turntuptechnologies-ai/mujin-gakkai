@@ -113,4 +113,50 @@ describe("やり直しを待っている学会", () => {
     await stub.step(c.id);
     expect(await stage()).not.toBe(before);
   });
+
+  it("Durable Object が「まだ待つ」と答えたときも、その時刻まで呼ばない", async () => {
+    const number = 900_000 + Math.floor(Math.random() * 90_000);
+    const c = nthConference(number, Date.now() - 8 * DAY);
+    await insertConference(env.DB, c);
+    const trigger = `hd_wait_${number}`;
+    await env.DB.prepare(
+      `CREATE TRIGGER ${trigger} BEFORE UPDATE OF stage ON conferences
+       WHEN NEW.id = '${c.id}' BEGIN SELECT RAISE(ABORT, 'わざと失敗'); END`,
+    ).run();
+    const stub = conferenceStub(env, c.id);
+    const stage = async () => (await findConference(env.DB, c.id))?.stage;
+    const before = await stage();
+    // アラームの側で失敗させる（この Worker は、まだ何も覚えていない）
+    let failed = false;
+    try {
+      await stub.step(c.id);
+    } catch {
+      failed = true;
+    }
+    expect(failed).toBe(true);
+    await env.DB.prepare(`DROP TRIGGER ${trigger}`).run();
+    // 1 回目の拾い直しで「まだ待つ」と答えが返り、その時刻を覚える
+    await ensureConferences(env);
+    await runInDurableObject(stub, (_i, state) =>
+      state.storage.delete("retry"),
+    );
+    await ensureConferences(env);
+    expect(await stage()).toBe(before);
+    await stub.step(c.id);
+    expect(await stage()).not.toBe(before);
+  });
+});
+
+describe("トップの overview", () => {
+  it("重い道として数える（同じ接続元から 1 分に 30 回まで）", async () => {
+    const ip = "203.0.113.77";
+    const statuses: number[] = [];
+    for (let i = 0; i < 31; i++) {
+      statuses.push((await call("GET", "/api/overview", { ip })).status);
+    }
+    expect(statuses.slice(0, 30).every((s) => s === 200)).toBe(true);
+    expect(statuses[30]).toBe(429);
+    // 軽い道は、同じ接続元でもまだ読める
+    expect((await call("GET", "/api/health", { ip })).status).toBe(200);
+  });
 });

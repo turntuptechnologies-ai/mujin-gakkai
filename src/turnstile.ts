@@ -40,7 +40,8 @@ export async function verifyTurnstile(
     // サイトキーは公開しているので、よそのホストに置いた画面で作ったトークンは受け取らない
     // （ウィジェットの「許可するホスト名」が広く設定されていても、ここで止める）
     if (!TEST_SECRET.test(secret) && body.hostname !== host) {
-      console.error("Turnstile のホスト名が合いません");
+      // どちらも秘密ではない。食い違いの原因（設定の誤りか、よそのホストか）を後から追えるように出す
+      console.error("Turnstile のホスト名が合いません", body.hostname, host);
       return "failed";
     }
     return "passed";
