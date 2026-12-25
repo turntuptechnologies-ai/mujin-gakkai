@@ -47,6 +47,11 @@ export const CHARS_PER_PAGE = 2000;
 export const TITLE_MAX = 120;
 export const ABSTRACT_MAX = 1000;
 export const MESSAGE_MAX = 2000;
+/**
+ * 共著の相談の 1 件の大きさ（UTF-8）。字数だけで絞ると、4 バイトの文字で 8 KB まで入る。
+ * 日本語（1 字 3 バイト）で 2,000 字を書ける大きさにそろえる（D1 の大きさを守るため。#76）
+ */
+export const MESSAGE_MAX_BYTES = 6000;
 export const DRAFT_BODY_MAX = 16000;
 export const CODE_MAX_BYTES = 128 * 1024;
 export const LOG_MAX_BYTES = 256 * 1024;
