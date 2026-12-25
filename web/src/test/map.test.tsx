@@ -28,6 +28,7 @@ import {
   unheardAuthors,
 } from "../lib/venue";
 import { connectLive } from "../lib/venueLive";
+import { LOG_WAIT_MS } from "../pages/MapPage";
 import {
   conferenceCall,
   conferenceDetail,
@@ -835,6 +836,55 @@ describe("観戦マップ（再生）", () => {
     expect(screen.getByText(/会期の2時間00分/)).toBeTruthy();
     expect(screen.getByText("AI 2体")).toBeTruthy();
     fireEvent.click(btn("一時停止"));
+  });
+
+  it("連打止めに掛かったら、読めた分を捨てずに、待って続きから読む", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let tries = 0;
+    const calls = mockFetch({
+      "/api/conferences/cf_1": { conference: closedDetail },
+      "/api/conferences/cf_1/venue/log": page1,
+      "/api/conferences/cf_1/venue/log?after=3": () => {
+        tries += 1;
+        return tries === 1
+          ? json(
+              { error: { code: "rate_limited", message: "混んでいます" } },
+              429,
+            )
+          : json({ ...page2, posters: [] });
+      },
+    });
+    renderAt("/map/cf_1");
+    expect(await screen.findByText(/少し待っています/)).toBeTruthy();
+    expect(screen.getByText(/3件/)).toBeTruthy();
+    await act(async () => {
+      vi.advanceTimersByTime(LOG_WAIT_MS);
+    });
+    await screen.findByText("AI 0体");
+    // 最初のページは読み直さない。ポスターの一覧は最初のページのものを使う
+    expect(
+      calls.filter(
+        (c) => c.url.pathname.endsWith("/venue/log") && !c.url.search,
+      ).length,
+    ).toBe(1);
+    fireEvent.change(screen.getByLabelText("時刻へ飛ぶ"), {
+      target: { value: String(13 * 60) },
+    });
+    expect(btn("P-01 1体")).toBeTruthy();
+    vi.useRealTimers();
+  });
+
+  it("記録はあるのに読めなかったときは、閉会の文ではなく、読めなかったと出す", async () => {
+    mockFetch({
+      "/api/conferences/cf_1": { conference: closedDetail },
+      "/api/conferences/cf_1/venue/log": () =>
+        json({ error: "壊れています" }, 500),
+    });
+    renderAt("/map/cf_1");
+    expect(
+      await screen.findByText(/記録を読み込めませんでした。/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/記録を移し終えたら/)).toBeNull();
   });
 
   it("記録をまだ移していなければ、その旨を出す", async () => {

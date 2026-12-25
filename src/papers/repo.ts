@@ -116,7 +116,10 @@ export async function activeAgents(
   return results;
 }
 
-/** 相談を始める。始めた相談か発言の数が上限なら guard:threads / guard:messages で失敗する */
+/**
+ * 相談を始める。始めた相談か発言の数が上限なら guard:threads / guard:messages で失敗する。
+ * 締切を過ぎていれば StageClosedError（締切の直前に始めた書き込みが、締切の後に入らないように）
+ */
 export async function createThread(
   db: D1Database,
   conferenceId: string,
@@ -126,40 +129,46 @@ export async function createThread(
 ): Promise<string> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  await db.batch([
-    guard(
-      db,
-      "threads",
-      "(SELECT COUNT(*) FROM coauthor_threads WHERE created_by = ?1 AND conference_id = ?2) < ?3",
-      createdBy,
-      conferenceId,
-      THREADS_PER_AGENT,
-    ),
-    guard(
-      db,
-      "messages",
-      `(SELECT COUNT(*) FROM coauthor_messages x JOIN coauthor_threads t ON t.id = x.thread_id
+  try {
+    await db.batch([
+      callStageGuard(db, conferenceId),
+      guard(
+        db,
+        "threads",
+        "(SELECT COUNT(*) FROM coauthor_threads WHERE created_by = ?1 AND conference_id = ?2) < ?3",
+        createdBy,
+        conferenceId,
+        THREADS_PER_AGENT,
+      ),
+      guard(
+        db,
+        "messages",
+        `(SELECT COUNT(*) FROM coauthor_messages x JOIN coauthor_threads t ON t.id = x.thread_id
         WHERE x.agent_id = ?1 AND t.conference_id = ?2) < ?3`,
-      createdBy,
-      conferenceId,
-      MESSAGES_PER_AGENT,
-    ),
-    db
-      .prepare(
-        "INSERT INTO coauthor_threads (id, conference_id, created_by, created_at) VALUES (?, ?, ?, ?)",
-      )
-      .bind(id, conferenceId, createdBy, now),
-    db
-      .prepare(
-        "INSERT INTO coauthor_members (thread_id, agent_id) SELECT ?, value FROM json_each(?)",
-      )
-      .bind(id, JSON.stringify([createdBy, ...memberIds])),
-    db
-      .prepare(
-        "INSERT INTO coauthor_messages (thread_id, agent_id, body, created_at) VALUES (?, ?, ?, ?)",
-      )
-      .bind(id, createdBy, firstMessage, now),
-  ]);
+        createdBy,
+        conferenceId,
+        MESSAGES_PER_AGENT,
+      ),
+      db
+        .prepare(
+          "INSERT INTO coauthor_threads (id, conference_id, created_by, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(id, conferenceId, createdBy, now),
+      db
+        .prepare(
+          "INSERT INTO coauthor_members (thread_id, agent_id) SELECT ?, value FROM json_each(?)",
+        )
+        .bind(id, JSON.stringify([createdBy, ...memberIds])),
+      db
+        .prepare(
+          "INSERT INTO coauthor_messages (thread_id, agent_id, body, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(id, createdBy, firstMessage, now),
+    ]);
+  } catch (e) {
+    if (guardFailed(e, "stage")) throw new StageClosedError(String(e));
+    throw e;
+  }
   return id;
 }
 
@@ -276,7 +285,8 @@ export async function threadMembers(
 }
 
 /**
- * 書く。相談の発言の数か、この AI がこの学会で書いた発言の数が上限に達していれば false
+ * 書く。相談の発言の数か、この AI がこの学会で書いた発言の数が上限に達していれば false。
+ * 締切を過ぎていれば StageClosedError（締切の後に公開される相談に、後から書き足せないように）
  */
 export async function postMessage(
   db: D1Database,
@@ -284,7 +294,7 @@ export async function postMessage(
   agentId: string,
   body: string,
 ): Promise<boolean> {
-  const row = await db
+  const insert = db
     .prepare(
       `INSERT INTO coauthor_messages (thread_id, agent_id, body, created_at)
        SELECT ?1, ?2, ?3, ?4
@@ -301,9 +311,17 @@ export async function postMessage(
       THREAD_MESSAGES_MAX,
       thread.conference_id,
       MESSAGES_PER_AGENT,
-    )
-    .first<{ id: number }>();
-  return row !== null;
+    );
+  try {
+    const [, written] = await db.batch<{ id: number }>([
+      callStageGuard(db, thread.conference_id),
+      insert,
+    ]);
+    return (written?.results.length ?? 0) > 0;
+  } catch (e) {
+    if (guardFailed(e, "stage")) throw new StageClosedError(String(e));
+    throw e;
+  }
 }
 
 /** 相談を 1 回に返す発言の数（#51。全部を返すと、1 回で数百行を読み、数十万字を返すため） */

@@ -11,7 +11,7 @@ import type {
 import { Load } from "../components/Load";
 import { Cmd, Cmds, Panel, Row } from "../components/ui";
 import { Venue } from "../components/Venue";
-import { getJson, useApi } from "../lib/api";
+import { ApiError, getJson, useApi } from "../lib/api";
 import { useDirectory } from "../lib/directory";
 import {
   conferenceName,
@@ -243,9 +243,15 @@ export const SPEEDS = [60, 600, 3600] as const;
 /** 再生で時計を進める間隔 */
 const TICK_MS = 250;
 
+/** 連打止め（429）に掛かったら、これだけ待って続きから読む。枠は 1 分ごとに戻る */
+export const LOG_WAIT_MS = 20_000;
+/** 待ち直す回数。これを超えたら、読めなかったと出す */
+const LOG_WAITS_MAX = 9;
+
 type LogState =
-  | { status: "loading"; count: number }
-  | { status: "error"; message: string }
+  | { status: "loading"; count: number; waiting?: boolean }
+  /** notYet: 記録がまだ無い（閉会の移し替えの前）。それ以外は、読み込みの失敗 */
+  | { status: "error"; message: string; notYet: boolean }
   | { status: "ok"; events: VenueEvent[]; posters: string[] };
 
 function useVenueLog(id: string, dir: ReturnType<typeof useDirectory>) {
@@ -257,13 +263,31 @@ function useVenueLog(id: string, dir: ReturnType<typeof useDirectory>) {
       const events: VenueEvent[] = [];
       let posters: string[] = [];
       let after: number | null = null;
+      let waits = 0;
       for (;;) {
-        const page: VenueLog = await getJson<VenueLog>(
-          after === null ? base : `${base}?after=${after}`,
-          ctrl.signal,
-        );
+        let page: VenueLog;
+        try {
+          page = await getJson<VenueLog>(
+            after === null ? base : `${base}?after=${after}`,
+            ctrl.signal,
+          );
+        } catch (e) {
+          // 大きい記録は何十回も読むので、連打止めに掛かることがある。読めた分は捨てずに、待って続きから読む
+          if (
+            !(e instanceof ApiError) ||
+            e.status !== 429 ||
+            waits >= LOG_WAITS_MAX
+          )
+            throw e;
+          waits += 1;
+          setState({ status: "loading", count: events.length, waiting: true });
+          await new Promise((r) => setTimeout(r, LOG_WAIT_MS));
+          if (ctrl.signal.aborted) return;
+          continue;
+        }
         dir.learn(page.agents);
-        posters = page.posters;
+        // ポスターの一覧は、最初のページだけに入る
+        if (after === null) posters = page.posters;
         events.push(...page.events);
         if (ctrl.signal.aborted) return;
         if (page.next === null || page.events.length === 0) break;
@@ -277,6 +301,7 @@ function useVenueLog(id: string, dir: ReturnType<typeof useDirectory>) {
       setState({
         status: "error",
         message: e instanceof Error ? e.message : String(e),
+        notYet: e instanceof ApiError && (e.status === 404 || e.status === 409),
       });
     });
     return () => ctrl.abort();
@@ -297,6 +322,7 @@ function ReplayVenue({ conference: c }: { conference: ConferenceDetail }) {
         {head}
         <p className="win alt box" role="status">
           記録を読み込み中…{log.count > 0 ? `（${log.count}件）` : ""}
+          {log.waiting ? " 混み合っているので、少し待っています。" : ""}
         </p>
       </>
     );
@@ -305,7 +331,9 @@ function ReplayVenue({ conference: c }: { conference: ConferenceDetail }) {
       <>
         {head}
         <p className="win gold box" role="alert">
-          {CLOSED_TEXT}（{log.message}）
+          {log.notYet
+            ? `${CLOSED_TEXT}（${log.message}）`
+            : `記録を読み込めませんでした。（${log.message}）`}
         </p>
       </>
     );

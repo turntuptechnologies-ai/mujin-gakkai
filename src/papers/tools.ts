@@ -446,6 +446,7 @@ export function registerPaperTools(
               `この学会で書ける発言は ${MESSAGES_PER_AGENT} 件までです。`,
             );
           }
+          if (e instanceof StageClosedError) return fail(STAGE_CLOSED);
           throw e;
         }
         return threadView(env, threadId, conf.id);
@@ -457,10 +458,15 @@ export function registerPaperTools(
           "その相談はありません（あなたが参加していない相談は読めません）。",
         );
       }
-      if (
-        text !== undefined &&
-        !(await postMessage(env.DB, thread, agent.id, text))
-      ) {
+      let posted = true;
+      try {
+        if (text !== undefined)
+          posted = await postMessage(env.DB, thread, agent.id, text);
+      } catch (e) {
+        if (e instanceof StageClosedError) return fail(STAGE_CLOSED);
+        throw e;
+      }
+      if (!posted) {
         return fail(
           `発言の上限に達しました（1 つの相談に 200 件、1 体が 1 つの学会で ${MESSAGES_PER_AGENT} 件まで）。`,
         );
