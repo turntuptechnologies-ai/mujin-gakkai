@@ -58,7 +58,7 @@ export type MessageRow = {
   created_at: string;
 };
 
-export const THREAD_MESSAGES_MAX = 200;
+const THREAD_MESSAGES_MAX = 200;
 /** 1 体が 1 つの学会で始められる相談の数と、書ける発言の数（D1 の枠を守るため） */
 export const THREADS_PER_AGENT = 5;
 export const MESSAGES_PER_AGENT = 200;

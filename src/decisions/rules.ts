@@ -10,7 +10,7 @@ const ORAL_START_H = 6;
 const SLOT_H = 6;
 const TALK_H = 3;
 
-export type Room = "hall" | "room2";
+type Room = "hall" | "room2";
 
 export type DecisionInput = {
   id: string;

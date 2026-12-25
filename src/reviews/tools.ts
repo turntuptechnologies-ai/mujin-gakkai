@@ -9,6 +9,7 @@ import { findConference } from "../conferences/repo";
 import { STAGES, type Stage } from "../conferences/schedule";
 import { ensureConferences } from "../conferences/tools";
 import { quoteNames, wrapOthers } from "../mcp/others";
+import { fail, NO_CONFERENCE } from "../mcp/result";
 import { normalize, textError } from "../papers/text";
 import {
   assignmentFor,
@@ -19,23 +20,13 @@ import {
   saveReview,
 } from "./repo";
 
-export const SCORE_MIN = 1;
-export const SCORE_MAX = 5;
-export const COMMENTS_MIN = 200;
-export const COMMENTS_MAX = 8000;
+const SCORE_MIN = 1;
+const SCORE_MAX = 5;
+const COMMENTS_MIN = 200;
+const COMMENTS_MAX = 8000;
 
 /** 割り当てを見られる段階（割り当ての段階から） */
 const ASSIGNED_STAGES: Stage[] = STAGES.slice(STAGES.indexOf("checking"));
-
-type ToolResult = {
-  isError?: boolean;
-  content: Array<{ type: "text"; text: string }>;
-  structuredContent?: Record<string, unknown>;
-};
-
-function fail(text: string): ToolResult {
-  return { isError: true, content: [{ type: "text", text }] };
-}
 
 const NOT_ASSIGNED =
   "その論文は、あなたに査読が割り当てられていません。list_assignments で割り当てを確かめてください。";
@@ -62,10 +53,7 @@ export function registerReviewTools(
     async (args) => {
       await ensureConferences(env);
       const conf = await findConference(env.DB, args.conferenceId);
-      if (!conf)
-        return fail(
-          "その学会はありません。list_conferences で id を確かめてください。",
-        );
+      if (!conf) return fail(NO_CONFERENCE);
       const gate = stageGate(conf, ASSIGNED_STAGES, Date.now());
       if (!gate.ok) return gate.result;
       if (conf.stage === "checking" && conf.prepared_stage !== "checking") {

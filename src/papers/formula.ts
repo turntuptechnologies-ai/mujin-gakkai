@@ -3,13 +3,13 @@
 // （D1 の json_each で当てると、ログの 1 行ごとに読み取りの行数を数えるため。#27 の最終チェック）
 import { hasForbidden } from "./text";
 
-export const LEAVES_MAX = 10;
-export const DEPTH_MAX = 3;
-export const STRING_VALUE_MAX = 200;
+const LEAVES_MAX = 10;
+const DEPTH_MAX = 3;
+const STRING_VALUE_MAX = 200;
 const FIELD = /^[A-Za-z0-9_]{1,64}(?:\.[A-Za-z0-9_]{1,64}){0,3}$/;
 
-export type Scalar = string | number | boolean | null;
-export type Condition =
+type Scalar = string | number | boolean | null;
+type Condition =
   | { field: string; eq: Scalar }
   | { field: string; ne: Scalar }
   | { field: string; lt: number }
@@ -21,7 +21,7 @@ export type Condition =
   | { any: Condition[] }
   | { not: Condition };
 
-export type NumericAgg = "mean" | "sum" | "min" | "max";
+type NumericAgg = "mean" | "sum" | "min" | "max";
 export type Formula =
   | { count: { where?: Condition } }
   | { ratio: { where?: Condition; of?: Condition } }
@@ -320,10 +320,10 @@ export type FormulaResult = { value: number | null; rows: number };
 export const CLAIMS_MAX = 20;
 export const CLAIM_LABEL_MAX = 80;
 /** 1 本の論文の主張の式に書ける条件の葉の合計（my_papers で全部を当てても Worker の CPU の枠に収めるため） */
-export const CLAIM_LEAVES_TOTAL = 40;
+const CLAIM_LEAVES_TOTAL = 40;
 
 /** 式の条件の葉の数 */
-export function leafCount(f: Formula): number {
+function leafCount(f: Formula): number {
   const count = (c: Condition | undefined): number => {
     if (!c) return 0;
     if ("all" in c) return c.all.reduce((n, x) => n + count(x), 0);

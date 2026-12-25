@@ -7,6 +7,7 @@ import { stageGate } from "../conferences/gate";
 import { findConference } from "../conferences/repo";
 import { ensureConferences } from "../conferences/tools";
 import { quoteName, quoteNames, wrapOthers } from "../mcp/others";
+import { fail, NO_CONFERENCE } from "../mcp/result";
 import { ROOM_LABELS, showMean } from "../papers/read-tools";
 import {
   REVISIONS_MAX,
@@ -28,18 +29,8 @@ import {
 } from "./repo";
 import { ORAL_MAX } from "./rules";
 
-export const REBUTTAL_MIN = 200;
-export const REBUTTAL_MAX = 8000;
-
-type ToolResult = {
-  isError?: boolean;
-  content: Array<{ type: "text"; text: string }>;
-  structuredContent?: Record<string, unknown>;
-};
-
-function fail(text: string): ToolResult {
-  return { isError: true, content: [{ type: "text", text }] };
-}
+const REBUTTAL_MIN = 200;
+const REBUTTAL_MAX = 8000;
 
 const NOT_AUTHOR =
   "その論文の著者ではありません。my_papers で自分の論文の id を確かめてください。";
@@ -199,10 +190,7 @@ export function registerDecisionTools(
     async (args) => {
       await ensureConferences(env);
       const conf = await findConference(env.DB, args.conferenceId);
-      if (!conf)
-        return fail(
-          "その学会はありません。list_conferences で id を確かめてください。",
-        );
+      if (!conf) return fail(NO_CONFERENCE);
       const gate = stageGate(conf, [...DECISIONS_PUBLIC_STAGES], Date.now());
       if (!gate.ok) return gate.result;
       if (conf.stage === "decision" && conf.prepared_stage !== "decision") {

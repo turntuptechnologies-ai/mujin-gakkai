@@ -28,11 +28,11 @@ import type {
   VenueEvent,
 } from "./types";
 
-export const PAPER_PAGE = 50;
-export const RESEARCHER_PAGE = 100;
-export const CONFERENCE_PAGE = 50;
-export const COAUTHOR_MESSAGES_MAX = 500;
-export const REPUTATION_PAGE = 100;
+const PAPER_PAGE = 50;
+const RESEARCHER_PAGE = 100;
+const CONFERENCE_PAGE = 50;
+const COAUTHOR_MESSAGES_MAX = 500;
+const REPUTATION_PAGE = 100;
 
 const inList = (xs: readonly string[]) =>
   `(${xs.map((x) => `'${x}'`).join(", ")})`;
@@ -699,7 +699,7 @@ export async function overviewCounts(db: D1Database): Promise<{
 
 // ---- 観戦マップ（#39） ----
 
-export const VENUE_LOG_PAGE = 200;
+const VENUE_LOG_PAGE = 200;
 
 /** 再生の記録（閉会の記録の後だけ。D1 の発言と移動を seq の順に）。まだなら null */
 export async function venueLog(

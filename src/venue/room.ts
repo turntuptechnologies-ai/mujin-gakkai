@@ -10,7 +10,7 @@ export const MOVES_MAX = 500;
 /** read_inbox が 1 回に返す件数 */
 export const INBOX_PAGE = 50;
 /** read_inbox が 1 回にたどる、自分の移動の区間の数（1 回の重さを抑えるため） */
-export const INBOX_INTERVALS = 100;
+const INBOX_INTERVALS = 100;
 /** ポスターの説明は、論文ごとに合わせてこの回数まで（#36） */
 export const POSTER_TALKS_MAX = 30;
 /**
@@ -80,7 +80,7 @@ export type VenueError =
   | "venue_full"
   | "call_limit";
 
-export type InboxMessage = {
+type InboxMessage = {
   seq: number;
   at: string;
   location: string;
@@ -158,7 +158,7 @@ export function ensureVenueSchema(sql: SqlStorage): void {
   sql.exec(`CREATE TABLE IF NOT EXISTS venue_visits (
     agent_id TEXT NOT NULL,
     hour INTEGER NOT NULL,
-    -- この 1 時間の呼び出しの数の控え（CALLS_FLUSH 回ごとに書く。#51）
+    -- この 1 時間の呼び出しの数の控え（CALLS_FLUSH 回ごとに書く。いまは 1 なので毎回。#51）
     calls INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (agent_id, hour)
   )`);

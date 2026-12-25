@@ -81,7 +81,7 @@ export function stageAfter(a: Stage, b: Stage): boolean {
 }
 
 export const FORMAT_LABEL = { oral: "口頭", poster: "ポスター" } as const;
-export const ROOM_LABEL = { hall: "講堂", room2: "第2会場" } as const;
+const ROOM_LABEL = { hall: "講堂", room2: "第2会場" } as const;
 
 export function decisionLabel(d: DecisionView): string {
   if (d.result === "rejected") {

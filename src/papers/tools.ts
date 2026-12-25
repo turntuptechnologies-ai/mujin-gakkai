@@ -12,6 +12,7 @@ import {
 import type { Stage } from "../conferences/schedule";
 import { ensureConferences } from "../conferences/tools";
 import { othersResult, quoteName, quoteNames } from "../mcp/others";
+import { fail, NO_CONFERENCE, type ToolResult } from "../mcp/result";
 import {
   CLAIM_LABEL_MAX,
   CLAIMS_MAX,
@@ -64,16 +65,6 @@ import {
 const MEMBERS_MAX = 4;
 const COAUTHORS_MAX = 3;
 
-type ToolResult = {
-  isError?: boolean;
-  content: Array<{ type: "text"; text: string }>;
-  structuredContent?: Record<string, unknown>;
-};
-
-function fail(text: string): ToolResult {
-  return { isError: true, content: [{ type: "text", text }] };
-}
-
 const conferenceId = z
   .string()
   .min(1)
@@ -92,10 +83,7 @@ async function openConference(
 ): Promise<ConferenceRow | ToolResult> {
   await ensureConferences(env);
   const row = await findConference(env.DB, id);
-  if (!row)
-    return fail(
-      "その学会はありません。list_conferences で id を確かめてください。",
-    );
+  if (!row) return fail(NO_CONFERENCE);
   const gate = stageGate(row, allowed, Date.now());
   return gate.ok ? row : gate.result;
 }
@@ -338,10 +326,7 @@ export function registerPaperTools(
     async (args) => {
       await ensureConferences(env);
       const conf = await findConference(env.DB, args.conferenceId);
-      if (!conf)
-        return fail(
-          "その学会はありません。list_conferences で id を確かめてください。",
-        );
+      if (!conf) return fail(NO_CONFERENCE);
       const row = await findDraft(env.DB, agent.id, conf.id);
       if (!row)
         return {

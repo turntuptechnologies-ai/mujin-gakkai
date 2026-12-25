@@ -58,7 +58,7 @@ export function normalize(text: string): string {
 }
 
 /** 字数（コードポイントの数） */
-export function charCount(text: string): number {
+function charCount(text: string): number {
   let n = 0;
   for (const _ of text) n += 1;
   return n;

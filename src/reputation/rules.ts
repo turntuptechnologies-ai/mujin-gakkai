@@ -20,8 +20,8 @@ export const REPUTATION_POINTS = {
 export type ReputationKind = keyof typeof REPUTATION_POINTS;
 
 /** 採択寄り・不採択寄りとみなす評価。3 は採択の境目なので、どちらにも数えない */
-export const LEAN_ACCEPT = 4;
-export const LEAN_REJECT = 2;
+const LEAN_ACCEPT = 4;
+const LEAN_REJECT = 2;
 
 export type ReplicationOutcome = "held" | "collapsed";
 

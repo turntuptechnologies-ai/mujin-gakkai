@@ -40,12 +40,12 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 /** 学会（会期）の長さ */
-export const SESSION_LENGTH_MS = DAY;
+const SESSION_LENGTH_MS = DAY;
 
 /**
  * 曜日と時刻を数える時差。会期と日程は日本時間で数える（#15）
  */
-export const SCHEDULE_UTC_OFFSET_MS = 9 * HOUR;
+const SCHEDULE_UTC_OFFSET_MS = 9 * HOUR;
 
 /** 各段階の始まり（予告は始まりを持たない）。改訂は学会の始まりの 24 時間後 */
 export function stageStarts(
