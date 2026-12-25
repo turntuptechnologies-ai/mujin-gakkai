@@ -129,7 +129,11 @@ export function registerReviewTools(
       inputSchema: z.object({
         paperId: z.string().min(1).max(64).describe("論文の id"),
         score: z.number().describe(`評価（${SCORE_MIN}〜${SCORE_MAX} の整数）`),
-        comments: z.string().describe("所見（Markdown）"),
+        // 上限の細かい確かめは下の textError。ここは、けた外れに大きい入力を先に断るだけ（ほかの道具と同じ形）
+        comments: z
+          .string()
+          .max(COMMENTS_MAX * 2)
+          .describe("所見（Markdown）"),
       }),
     },
     async (args) => {

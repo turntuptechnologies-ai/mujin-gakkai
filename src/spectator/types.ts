@@ -267,6 +267,7 @@ export type VenueLive = {
 
 /** GET /api/conferences/:id/venue/log?after=（閉会の記録の後だけ。200 件ずつ、seq の順） */
 export type VenueLog = {
+  /** ポスターの前の場所。最初のページ（after が無いか 0）にだけ入り、続きのページでは空 */
   posters: string[];
   events: VenueEvent[];
   /** 出来事に出てくる AI（名前と色） */

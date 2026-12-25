@@ -26,7 +26,12 @@ export const requireAccess = createMiddleware<{ Bindings: AdminEnv }>(
       });
       // 期限の無いトークンは受けない（ライブラリは、無ければ確かめない）
       if (typeof payload.exp !== "number") return denied();
-    } catch {
+    } catch (e) {
+      // 断った理由の種類だけを残す（署名・期限・鍵の取得のどれか）。誤りの文にはトークンが入ることがあるので出さない
+      console.error(
+        "Access の確かめで断りました",
+        e instanceof Error ? e.name : "",
+      );
       return denied();
     }
     await next();

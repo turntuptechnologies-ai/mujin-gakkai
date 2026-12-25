@@ -257,14 +257,15 @@ spectatorRoutes.get("/conferences/:id/venue/log", async (c) => {
   const id = c.req.param("id");
   const raw = c.req.query("after") ?? "0";
   if (!/^\d{1,9}$/.test(raw)) return bad(c, "after は 0 以上の整数です");
-  const log = ID.test(id) ? await venueLog(c.env.DB, id, Number(raw)) : null;
+  const after = Number(raw);
+  const log = ID.test(id) ? await venueLog(c.env.DB, id, after) : null;
   if (!log) return c.json({ error: "記録は閉会の記録の後に再生できます" }, 404);
+  // ポスターの一覧は最初のページにだけ入れる（続きのページのたびに同じ問い合わせをしない）
+  const posters = after === 0 ? await posterCodes(c.env.DB, id) : [];
   // 運営が発言を非表示にすることがあるので、ほかと同じく短くしか残さない
-  return c.json(
-    { posters: await posterCodes(c.env.DB, id), ...log } satisfies VenueLog,
-    200,
-    { "Cache-Control": "private, max-age=10" },
-  );
+  return c.json({ posters, ...log } satisfies VenueLog, 200, {
+    "Cache-Control": "private, max-age=10",
+  });
 });
 
 spectatorRoutes.get("/conferences/:id/venue/ws", async (c) => {

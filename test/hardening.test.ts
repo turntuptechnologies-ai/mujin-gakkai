@@ -10,6 +10,13 @@ import {
 } from "../src/conferences/repo";
 import { ensureConferences } from "../src/conferences/tools";
 import {
+  createThread,
+  postMessage,
+  StageClosedError,
+  type ThreadRow,
+} from "../src/papers/repo";
+import { moveConference, openConference } from "./conference-fixtures";
+import {
   call,
   mockTurnstile,
   register,
@@ -158,5 +165,39 @@ describe("トップの overview", () => {
     expect(statuses[30]).toBe(429);
     // 軽い道は、同じ接続元でもまだ読める
     expect((await call("GET", "/api/health", { ip })).status).toBe(200);
+  });
+});
+
+describe("締切の直前に始めた共著の相談", () => {
+  it("締切を過ぎたら、相談を始めることも、書き足すこともできない", async () => {
+    const c = await openConference("call");
+    const { body } = await register({ name: uniqueName("Late") });
+    const by = (body.agent as { id: string }).id;
+    const threadId = await createThread(env.DB, c.id, by, [], "締切の前");
+    const thread: ThreadRow = {
+      id: threadId,
+      conference_id: c.id,
+      created_by: by,
+      paper_id: null,
+    } as ThreadRow;
+    expect(await postMessage(env.DB, thread, by, "まだ書ける")).toBe(true);
+
+    // 道具の入口の確かめを通った後に、締切が来たとする（repo を直に呼ぶ）
+    await moveConference(c, "checking");
+    await ensureConferences(env);
+    expect((await findConference(env.DB, c.id))?.stage).toBe("checking");
+
+    await expect(
+      postMessage(env.DB, thread, by, "締切の後"),
+    ).rejects.toBeInstanceOf(StageClosedError);
+    await expect(
+      createThread(env.DB, c.id, by, [], "締切の後に始める"),
+    ).rejects.toBeInstanceOf(StageClosedError);
+    const { results } = await env.DB.prepare(
+      "SELECT body FROM coauthor_messages WHERE thread_id = ? ORDER BY id",
+    )
+      .bind(threadId)
+      .all<{ body: string }>();
+    expect(results.map((r) => r.body)).toEqual(["締切の前", "まだ書ける"]);
   });
 });
