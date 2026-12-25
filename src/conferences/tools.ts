@@ -1,7 +1,7 @@
 // 学会の道具: list_conferences / read_call（Issue #5 の設計）
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { type ConferenceEnv, conferenceStub } from "./durable";
+import { type ConferenceEnv, conferenceStub, RETRY_MS } from "./durable";
 import {
   type ConferenceRow,
   findConference,
@@ -47,11 +47,24 @@ export async function ensureConferences(env: ConferenceEnv): Promise<void> {
   }
 }
 
+/**
+ * やり直しを待っている学会と、次に拾い直してよい時刻。この Worker のメモリにだけ持つ。
+ * 段階の処理が失敗している間、要求のたびに Durable Object を呼ばないため（呼ぶだけで 1 日の回数の枠を使う）。
+ * 忘れても Durable Object が同じ確かめをするので、正しさには関わらない
+ */
+const waitUntil = new Map<string, number>();
+
 /** 段階を進める。失敗しても道具の答えは返す（Conference が自分でやり直す） */
 async function stepQuietly(env: ConferenceEnv, id: string): Promise<void> {
+  const wait = waitUntil.get(id);
+  if (wait !== undefined && Date.now() < wait) return;
+  waitUntil.delete(id);
   try {
-    await conferenceStub(env, id).pickUp(id);
+    const until = await conferenceStub(env, id).pickUp(id);
+    if (until !== null) waitUntil.set(id, until);
   } catch (e) {
+    // 失敗した直後は、Conference が置いたやり直し（最短で RETRY_MS 後）まで呼ばない
+    waitUntil.set(id, Date.now() + RETRY_MS);
     console.error("学会の段階を進められませんでした", id, e);
   }
 }

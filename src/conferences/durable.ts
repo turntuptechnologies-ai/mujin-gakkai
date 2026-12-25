@@ -238,33 +238,36 @@ export class Conference extends DurableObject<Env> {
    * RETRY_MS から倍にして RETRY_MAX_MS まで延ばす（D1 の枠が尽きた日に、やり直しで枠を使い続けないため。#51）。
    * 道具や観戦 API からの拾い直しは pickUp を呼ぶ（間隔の途中なら何もしない）
    */
-  async step(id: string, onlyIfDue = false): Promise<void> {
+  async step(id: string, onlyIfDue = false): Promise<number | null> {
     // blockConcurrencyWhile の中で投げると DO が作り直され、置き直したアラームが残らないので、
     // 中では誤りを返し、外で投げる
-    const error = await this.ctx.blockConcurrencyWhile(async () => {
+    const out = await this.ctx.blockConcurrencyWhile(async () => {
       const retry = await this.ctx.storage.get<Retry>("retry");
-      if (retry && onlyIfDue && Date.now() < retry.at) return null;
+      if (retry && onlyIfDue && Date.now() < retry.at)
+        return { until: retry.at };
       try {
         await this.advance(id);
         if (retry) await this.ctx.storage.delete("retry");
-        return null;
+        return {};
       } catch (e) {
         const failures = (retry?.failures ?? 0) + 1;
         const at =
           Date.now() + Math.min(RETRY_MS * 2 ** (failures - 1), RETRY_MAX_MS);
         await this.ctx.storage.setAlarm(at);
         await this.ctx.storage.put<Retry>("retry", { failures, at });
-        return e;
+        return { error: e };
       }
     });
-    if (error) throw error;
+    if ("error" in out) throw out.error;
+    return out.until ?? null;
   }
 
   /**
    * 遅れている段階を拾い直す（道具や観戦 API が呼ぶ）。前の失敗からのやり直しの間隔の途中なら、
-   * 何もせずに返す（閉会の移し替えが失敗している間、表示のたびに重い処理を繰り返さないため。#51）
+   * 何もせずに、次にやり直す時刻を返す（閉会の移し替えが失敗している間、表示のたびに重い処理を繰り返さないため。#51）。
+   * 進めた（か、進めるものが無かった）ときは null
    */
-  pickUp(id: string): Promise<void> {
+  pickUp(id: string): Promise<number | null> {
     return this.step(id, true);
   }
 

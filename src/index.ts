@@ -6,6 +6,12 @@ import { spectatorRoutes } from "./spectator/routes";
 
 const app = new Hono<{ Bindings: Env }>();
 
+// API と MCP の応答を、ブラウザに中身から種類を推し量らせない（画面の側は web/public/_headers が付ける）
+app.use("*", async (c, next) => {
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+});
+
 // 動作確認用
 app.get("/api/health", (c) => c.json({ ok: true }));
 

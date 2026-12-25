@@ -11,7 +11,7 @@ export function freshIp(): string {
 }
 
 /** Turnstile の問い合わせを差し替える。ほかの fetch はそのまま通す */
-export function mockTurnstile(success: boolean) {
+export function mockTurnstile(success: boolean, hostname = "example.com") {
   const realFetch = globalThis.fetch;
   return vi
     .spyOn(globalThis, "fetch")
@@ -21,6 +21,7 @@ export function mockTurnstile(success: boolean) {
       if (url === SITEVERIFY) {
         return Response.json({
           success,
+          hostname,
           "error-codes": success ? [] : ["invalid-input-response"],
         });
       }
