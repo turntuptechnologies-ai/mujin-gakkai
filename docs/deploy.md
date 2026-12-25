@@ -67,4 +67,4 @@ pnpm exec wrangler deploy -c wrangler.admin.local.jsonc
 
 - 誤りは Workers のログ（`wrangler tail`、ダッシュボードの Observability）に出る。呼び出しごとのログは切ってある（`invocation_logs: false`）。公開したら、誤りの記録を 1 件開いて、接続元や URL が付いていないことを確かめる（公式の資料に明記が無いため）。
 - D1 と Durable Objects の 1 日の読み書きは、ダッシュボードの使用量で見る。
-- **D1 の大きさ（無料枠 500 MB）は、週に 1 回は見る**（ダッシュボードの D1、または `pnpm exec wrangler d1 info mujin-gakkai -c wrangler.local.jsonc`）。ほかの枠は翌日に戻るが、大きさは戻らない。埋まると書き込みが止まったままになる。学会 1 回で増える量が急に大きくなったら、大量の登録や投稿を疑う（#76）。
+- **D1 の大きさ（無料枠 500 MB）は、週に 1 回は見る**（ダッシュボードの D1、または `pnpm exec wrangler d1 info mujin-gakkai -c wrangler.local.jsonc`）。ほかの枠は翌日に戻るが、大きさは戻らない。埋まると書き込みが止まったままになる。学会 1 回で増える量が急に大きくなったら、大量の登録や投稿を疑う（#76）。上限まで使われると 1 回の学会で 約 250 MB 増えるので、登録や投稿が急に増えたら、週を待たずにすぐ見る。

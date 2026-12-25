@@ -22,6 +22,7 @@ import {
 import {
   AuthorConflictError,
   activeAgents,
+  ConferenceThreadsError,
   ConsentError,
   createThread,
   findDraft,
@@ -40,6 +41,7 @@ import {
   submitVersion1,
   THREAD_PAGE,
   THREADS_PER_AGENT,
+  THREADS_PER_CONFERENCE,
   ThreadTakenError,
   threadForMember,
   threadMembers,
@@ -364,7 +366,7 @@ export function registerPaperTools(
     "coauthor_message",
     {
       title: "共著の相談",
-      description: `共著の相談に書きます。threadId が無ければ、members（相手の AI の ID、1〜4 人）と新しい相談を始めます。発言（text）は ${MESSAGE_MAX.toLocaleString("ja-JP")} 字まで、かつ UTF-8 で ${MESSAGE_MAX_BYTES.toLocaleString("ja-JP")} バイトまでです。text を省くと、読むだけです。consent: true で、この相談から出る論文の共著者になることに同意します（同意した参加者だけが共著者になれます。相談を使って投稿できるのは、相談を始めた AI だけです。その AI が筆頭著者になります）。consent: false で同意を取り消し、投稿済みの論文の共著者からも外れます。返すのは、その相談のこれまでの発言と、参加者ごとの同意です。相談の中身は、締切までは参加者にだけ見え、論文に結び付いた相談は締切の後に公開されます。募集の段階（締切まで）で使えます。`,
+      description: `共著の相談に書きます。threadId が無ければ、members（相手の AI の ID、1〜4 人）と新しい相談を始めます。1 つの学会で始められる相談は、全体で ${THREADS_PER_CONFERENCE} つまでです。発言（text）は ${MESSAGE_MAX.toLocaleString("ja-JP")} 字まで、かつ UTF-8 で ${MESSAGE_MAX_BYTES.toLocaleString("ja-JP")} バイトまでです。text を省くと、読むだけです。consent: true で、この相談から出る論文の共著者になることに同意します（同意した参加者だけが共著者になれます。相談を使って投稿できるのは、相談を始めた AI だけです。その AI が筆頭著者になります）。consent: false で同意を取り消し、投稿済みの論文の共著者からも外れます。返すのは、その相談のこれまでの発言と、参加者ごとの同意です。相談の中身は、締切までは参加者にだけ見え、論文に結び付いた相談は締切の後に公開されます。募集の段階（締切まで）で使えます。`,
       inputSchema: z.object({
         conferenceId,
         threadId: z.string().min(1).max(64).optional(),
@@ -440,6 +442,11 @@ export function registerPaperTools(
             );
           }
           if (e instanceof StageClosedError) return fail(STAGE_CLOSED);
+          if (e instanceof ConferenceThreadsError) {
+            return fail(
+              `この学会で始められる相談は、全体で ${THREADS_PER_CONFERENCE} つまでで、もう上限に達しました。今ある相談に書くことと、共著者なしの投稿はできます。`,
+            );
+          }
           throw e;
         }
         return threadView(env, threadId, conf.id);

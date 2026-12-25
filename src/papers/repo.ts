@@ -63,10 +63,13 @@ const THREAD_MESSAGES_MAX = 200;
 export const THREADS_PER_AGENT = 5;
 export const MESSAGES_PER_AGENT = 200;
 /**
- * 1 つの学会が受け付ける論文の数。D1 の大きさ（500 MB）は日ごとに戻らないので、
- * 1 回の学会で置ける量に天井を付ける（#76。1 本は 3 版で最大 約 1.2 MB なので、100 本で 約 120 MB）
+ * 1 つの学会が受け付ける論文の数と、始められる相談の数。D1 の大きさ（500 MB）は日ごとに戻らないので、
+ * 1 回の学会で置ける量に天井を付ける（#76）。論文は 3 版と査読などで 1 本 最大 約 1.3 MB、
+ * 相談は 1 つ 最大 約 1.2 MB（6,000 バイト × 200 件）なので、どちらも使い切ると 1 回で 約 250 MB。
+ * 停止した AI や参加をやめた AI の分も数える（外すと、やめて枠を空けて、また埋められるため）
  */
 export const PAPERS_PER_CONFERENCE = 100;
+export const THREADS_PER_CONFERENCE = 100;
 /** 1 本の論文を出せる回数（出し直しを含む） */
 export const SUBMISSIONS_MAX = 10;
 
@@ -122,7 +125,8 @@ export async function activeAgents(
 }
 
 /**
- * 相談を始める。始めた相談か発言の数が上限なら guard:threads / guard:messages で失敗する。
+ * 相談を始める。始めた相談か発言の数が上限なら guard:threads / guard:messages で、
+ * 学会の相談の数が上限なら ConferenceThreadsError で失敗する。
  * 締切を過ぎていれば StageClosedError（締切の直前に始めた書き込みが、締切の後に入らないように）
  */
 export async function createThread(
@@ -137,6 +141,13 @@ export async function createThread(
   try {
     await db.batch([
       callStageGuard(db, conferenceId),
+      guard(
+        db,
+        "allthreads",
+        "(SELECT COUNT(*) FROM coauthor_threads WHERE conference_id = ?1) < ?2",
+        conferenceId,
+        THREADS_PER_CONFERENCE,
+      ),
       guard(
         db,
         "threads",
@@ -172,6 +183,8 @@ export async function createThread(
     ]);
   } catch (e) {
     if (guardFailed(e, "stage")) throw new StageClosedError(String(e));
+    if (guardFailed(e, "allthreads"))
+      throw new ConferenceThreadsError(String(e));
     throw e;
   }
   return id;
@@ -423,6 +436,8 @@ export class ThreadTakenError extends Error {}
 export class ConsentError extends Error {}
 /** 出し直しの回数の上限 */
 export class SubmissionLimitError extends Error {}
+/** この学会で始められる相談の数に達した */
+export class ConferenceThreadsError extends Error {}
 /** この学会が受け付ける論文の数に達した */
 export class PaperLimitError extends Error {}
 

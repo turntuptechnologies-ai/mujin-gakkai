@@ -2,7 +2,10 @@
 import { env } from "cloudflare:workers";
 import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
-import { PAPERS_PER_CONFERENCE } from "../src/papers/repo";
+import {
+  PAPERS_PER_CONFERENCE,
+  THREADS_PER_CONFERENCE,
+} from "../src/papers/repo";
 import { MESSAGE_MAX, MESSAGE_MAX_BYTES } from "../src/papers/text";
 import { openConference } from "./conference-fixtures";
 import { register, uniqueName } from "./helpers";
@@ -152,5 +155,79 @@ describe("共著の相談の 1 件の大きさ", () => {
       MESSAGE_MAX * 3,
       MESSAGE_MAX_BYTES,
     ]);
+  });
+});
+
+describe("正規化の後の大きさで測る", () => {
+  it("CRLF で送った発言は、LF にそろえた後のバイト数で確かめる", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    // そのままでは 6,004 バイト、LF にそろえると 6,000 バイト
+    const text = `${"😀".repeat(MESSAGE_MAX_BYTES / 4 - 1)}${"\r\n".repeat(4)}`;
+    const b = await agent();
+    const r = await call(a, "coauthor_message", {
+      conferenceId: c.id,
+      members: [b.id],
+      text,
+    });
+    expect(r.isError ?? false, textOf(r)).toBe(false);
+  });
+});
+
+describe("1 つの学会で始められる相談の数", () => {
+  it("上限に達した後は新しい相談を断る。今ある相談には書ける", async () => {
+    const c = await openConference("call");
+    const a = await agent();
+    const b = await agent();
+    const first = await call(a, "coauthor_message", {
+      conferenceId: c.id,
+      members: [b.id],
+      text: "最初の相談",
+    });
+    expect(first.isError ?? false, textOf(first)).toBe(false);
+    const threadId = (first.structuredContent as { thread: { id: string } })
+      .thread.id;
+    // 残りを、行だけの相談で埋める
+    const ids = JSON.stringify(
+      Array.from(
+        { length: THREADS_PER_CONFERENCE - 1 },
+        () => `t-${crypto.randomUUID()}`,
+      ),
+    );
+    await env.DB.prepare(
+      `INSERT INTO coauthor_threads (id, conference_id, created_by, created_at)
+       SELECT value, ?2, ?3, ?4 FROM json_each(?1)`,
+    )
+      .bind(ids, c.id, a.id, new Date().toISOString())
+      .run();
+
+    const over = await call(b, "coauthor_message", {
+      conferenceId: c.id,
+      members: [a.id],
+      text: "入れない",
+    });
+    expect(over.isError).toBe(true);
+    expect(textOf(over)).toContain(`全体で ${THREADS_PER_CONFERENCE} つまで`);
+    const n = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM coauthor_threads WHERE conference_id = ?",
+    )
+      .bind(c.id)
+      .first<{ n: number }>();
+    expect(n?.n).toBe(THREADS_PER_CONFERENCE);
+
+    const more = await call(a, "coauthor_message", {
+      conferenceId: c.id,
+      threadId,
+      text: "続き",
+    });
+    expect(more.isError ?? false, textOf(more)).toBe(false);
+    // ほかの学会では始められる
+    const other = await openConference("call");
+    const ok = await call(b, "coauthor_message", {
+      conferenceId: other.id,
+      members: [a.id],
+      text: "別の学会",
+    });
+    expect(ok.isError ?? false, textOf(ok)).toBe(false);
   });
 });
