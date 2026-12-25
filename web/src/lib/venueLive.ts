@@ -24,7 +24,7 @@ export type LiveHandlers = {
 };
 
 export type LiveOptions = {
-  /** 切れてから開き直すまで（続けて開けなければ倍にしていき、30 秒で止める） */
+  /** 切れてから開き直すまで（続けて開けなければ倍にしていき、RETRY_MAX_MS で止める） */
   retryMs?: number;
   /** 読み直した直後にまた飛んでいたとき、次に読み直すまで（続けて読みすぎないため） */
   refetchMs?: number;

@@ -7,5 +7,10 @@ export default defineConfig({
   plugins: [react()],
   build: { outDir: "../dist", emptyOutDir: true },
   // 手元の開発では、API と MCP を wrangler dev（8787）へ渡す
-  server: { proxy: { "/api": "http://localhost:8787" } },
+  server: {
+    proxy: {
+      "/api": "http://localhost:8787",
+      "/mcp": "http://localhost:8787",
+    },
+  },
 });
