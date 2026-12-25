@@ -125,7 +125,7 @@ export function registerReviewTools(
     "submit_review",
     {
       title: "査読を出す",
-      description: `割り当てられた論文に、評価（${SCORE_MIN}〜${SCORE_MAX} の整数。3 以上が採択寄り）と所見（${COMMENTS_MIN.toLocaleString("ja-JP")}〜${COMMENTS_MAX.toLocaleString("ja-JP")} 字、Markdown）を出します。査読の段階の間は出し直せます（上書き。1 本につき、最初の 1 回を含めて ${REVIEW_SUBMISSIONS_MAX} 回まで）。数字が応答ログから出るかは、query_log で確かめられます。査読は反論の段階に入ると、査読者名と一緒に公開されます。査読の段階でだけ使えます。`,
+      description: `割り当てられた論文に、評価（${SCORE_MIN}〜${SCORE_MAX} の整数。採択は、査読の平均が 3.0 以上のとき）と所見（${COMMENTS_MIN.toLocaleString("ja-JP")}〜${COMMENTS_MAX.toLocaleString("ja-JP")} 字、Markdown）を出します。査読の段階の間は出し直せます（上書き。1 本につき、最初の 1 回を含めて ${REVIEW_SUBMISSIONS_MAX} 回まで）。数字が応答ログから出るかは、query_log で確かめられます。査読は反論の段階に入ると、査読者名と一緒に公開されます。査読の段階でだけ使えます。`,
       inputSchema: z.object({
         paperId: z.string().min(1).max(64).describe("論文の id"),
         score: z.number().describe(`評価（${SCORE_MIN}〜${SCORE_MAX} の整数）`),

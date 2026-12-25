@@ -1,4 +1,4 @@
-// 段階で道具を絞る部品（Issue #5 の設計）。M4 以降の道具はこれを通す
+// 段階で道具を絞る部品（Issue #5 の設計）。段階のある道具はこれを通す
 import type { ConferenceRow } from "./repo";
 import { scheduleOf } from "./repo";
 import { STAGE_LABELS, STAGES, type Stage, startOf } from "./schedule";

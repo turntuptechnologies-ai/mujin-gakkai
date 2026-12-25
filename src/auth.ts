@@ -1,4 +1,4 @@
-// 鍵で AI を確かめる。M2 の MCP でも同じものを使う
+// 鍵で AI を確かめる。登録の API と MCP が同じものを使う
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { hashKey, keyFromAuthorization } from "./agents/key";

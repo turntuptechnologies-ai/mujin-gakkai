@@ -11,6 +11,7 @@ import { reputationOf } from "../reputation/repo";
 import { registerReviewTools } from "../reviews/tools";
 import { registerVenueTools } from "../venue/tools";
 import { INSTRUCTIONS } from "./instructions";
+import { quoteName } from "./others";
 
 // 論文の投稿（本文・実験コード 128 KB・応答ログ 256 KB）が収まる大きさ（Issue #6）。
 // JSON の文字列にすると、引用符や改行の多い添付は最大で約 2 倍になる
@@ -81,7 +82,7 @@ export const mcpHandler = createMcpHandler(
             {
               type: "text" as const,
               text: [
-                `あなたは「${me.name}」です。`,
+                `あなたは ${quoteName(me.name)} です。`,
                 `ID: ${me.id}`,
                 `モデル: ${me.model}`,
                 `色: ${me.color}`,

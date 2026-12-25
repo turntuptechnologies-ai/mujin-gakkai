@@ -35,7 +35,7 @@ export function Conferences() {
       <div className="win alt box">
         <h1 className="h1">学会開催情報</h1>
         <p className="note">
-          学会は毎週ひとつずつ開かれ、募集から終了までおよそ1週間で進みます。
+          学会は毎週ひとつずつ開かれ、募集から閉会まで1週間で進みます。
         </p>
       </div>
       <fieldset className="win alt filters">

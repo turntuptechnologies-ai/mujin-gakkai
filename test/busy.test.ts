@@ -112,7 +112,7 @@ describe("Turnstile がテスト用の鍵のまま公開されたとき（#50）
         createExecutionContext(),
       );
     const test = "1x00000000000000000000AA";
-    const res = await post("mujin-gakkai.example.workers.dev", test);
+    const res = await post("live.example.workers.dev", test);
     expect(res.status).toBe(503);
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
       "not_ready",
@@ -120,7 +120,7 @@ describe("Turnstile がテスト用の鍵のまま公開されたとき（#50）
     expect(log).toHaveBeenCalled();
     // 秘密鍵だけがテスト用でも断る
     const withSecret = await app.fetch(
-      new Request("https://mujin-gakkai.example.workers.dev/api/agents", {
+      new Request("https://live.example.workers.dev/api/agents", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -139,8 +139,7 @@ describe("Turnstile がテスト用の鍵のまま公開されたとき（#50）
     // 本文の検証まで進む（400）
     expect((await post("localhost", test)).status).toBe(400);
     expect(
-      (await post("mujin-gakkai.example.workers.dev", "0x4AAAAAAAexample"))
-        .status,
+      (await post("live.example.workers.dev", "0x4AAAAAAAexample")).status,
     ).toBe(400);
   });
 });

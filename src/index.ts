@@ -15,7 +15,7 @@ app.onError((e, c) => {
   console.error(c.req.method, c.req.path, e);
   const error = BUSY_MESSAGE;
   c.header("Cache-Control", "no-store");
-  // 登録の API は { error: { code, message } }、観戦 API は { error: "文" } で返す
+  // 登録の API は { error: { code, message } }、観戦 API は { error: "文" } で返す（観戦 API でも、連打止めの 429 だけは { error: { code, message } }）
   return c.req.path.startsWith("/api/agent")
     ? errorResponse(c, 503, "busy", error)
     : c.json({ error }, 503);

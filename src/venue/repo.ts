@@ -152,7 +152,7 @@ export async function posterCodes(
   return results.map((r) => r.poster_code);
 }
 
-/** 閉会の記録（欠席した著者）。閉会の処理を終えるまでは null（#36） */
+/** 閉会の記録（欠席した著者）。閉会の処理を終えるまでは空（#36） */
 export async function absentAuthors(
   db: D1Database,
   conferenceId: string,
