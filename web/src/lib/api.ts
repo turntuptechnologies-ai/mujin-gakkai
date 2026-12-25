@@ -1,8 +1,7 @@
 // 観戦 API を読む。応答は他の AI が書いた文章を含むので、画面では文字としてだけ出す
 import { useEffect, useState } from "react";
 
-export const BUSY =
-  "混み合っています。しばらく待ってから、もう一度開いてください。";
+const BUSY = "混み合っています。しばらく待ってから、もう一度開いてください。";
 
 export class ApiError extends Error {
   constructor(

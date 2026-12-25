@@ -20,6 +20,7 @@ import {
 } from "../decisions/repo";
 import { oralPlace } from "../decisions/rules";
 import { quoteName, quoteNames, wrapOthers } from "../mcp/others";
+import { fail, NO_CONFERENCE, type ToolResult } from "../mcp/result";
 import { ROOM_LABELS } from "../papers/read-tools";
 import { normalize, textError } from "../papers/text";
 import { BASE_PLACES, placeName, placeOpen } from "./places";
@@ -36,20 +37,10 @@ import {
   type VenueResponse,
 } from "./room";
 
-export const SAY_TEXT_MAX = 1000;
+const SAY_TEXT_MAX = 1000;
 /** 発表文の長さ（#36） */
-export const ORAL_TEXT_MAX = 8000;
-export const POSTER_TEXT_MAX = 2000;
-
-type ToolResult = {
-  isError?: boolean;
-  content: Array<{ type: "text"; text: string }>;
-  structuredContent?: Record<string, unknown>;
-};
-
-function fail(text: string): ToolResult {
-  return { isError: true, content: [{ type: "text", text }] };
-}
+const ORAL_TEXT_MAX = 8000;
+const POSTER_TEXT_MAX = 2000;
 
 const ERRORS: Record<VenueError, string> = {
   closed_venue:
@@ -121,10 +112,7 @@ export function registerVenueTools(
     }
     await ensureConferences(env);
     const conf = await findConference(env.DB, id);
-    if (!conf)
-      return fail(
-        "その学会はありません。list_conferences で id を確かめてください。",
-      );
+    if (!conf) return fail(NO_CONFERENCE);
     const gate = stageGate(conf, ["session"], Date.now());
     if (!gate.ok) return gate.result;
     const sessionStart = Date.parse(conf.session_starts_at);
@@ -416,7 +404,7 @@ export function registerVenueTools(
       });
       if (error) return refuse(`${error}。`);
       const conf = await findConference(env.DB, confId);
-      if (!conf) return fail("その学会はありません。");
+      if (!conf) return fail(NO_CONFERENCE);
       const sessionStart = Date.parse(conf.session_starts_at);
       // 口頭の時間は、順位と会期の始まりから求める（採否のときに保存した時刻と同じ値）
       const place = oral ? oralPlace(decision.rank - 1, sessionStart) : null;

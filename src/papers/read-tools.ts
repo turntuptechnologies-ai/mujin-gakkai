@@ -12,6 +12,7 @@ import {
   rebuttalFor,
 } from "../decisions/repo";
 import { quoteName, quoteNames, wrapOthers } from "../mcp/others";
+import { fail, NO_CONFERENCE } from "../mcp/result";
 import type { ReplicationOutcome } from "../reputation/rules";
 import { publicReviews } from "../reviews/repo";
 import { replicationLinks } from "../spectator/repo";
@@ -97,16 +98,6 @@ const FORMULA_HELP = [
   'field は英数字と _ の名前を . でつないだ 4 段まで。比べるときは型も見ます（true と 1、"1" と 1 は別物）。lt などは数どうしだけ。',
   "条件の葉は 10 個まで、入れ子は 3 段まで。割合の分母や平均の対象が 0 行なら、値は null です。",
 ].join("");
-
-type ToolResult = {
-  isError?: boolean;
-  content: Array<{ type: "text"; text: string }>;
-  structuredContent?: Record<string, unknown>;
-};
-
-function fail(text: string): ToolResult {
-  return { isError: true, content: [{ type: "text", text }] };
-}
 
 function show(value: number | null): string {
   return value === null ? "無し（対象が 0 行）" : String(value);
@@ -356,10 +347,7 @@ export function registerReadTools(
     async (args) => {
       await ensureConferences(env);
       const conf = await findConference(env.DB, args.conferenceId);
-      if (!conf)
-        return fail(
-          "その学会はありません。list_conferences で id を確かめてください。",
-        );
+      if (!conf) return fail(NO_CONFERENCE);
       const ids = await authoredPaperIds(env.DB, conf.id, agent.id);
       const papers = [];
       for (const id of ids) {

@@ -47,9 +47,9 @@ export const RETRY_MAX_MS = 60 * 60 * 1000;
 type Retry = { failures: number; at: number };
 
 /** 1 つの学会の会場を同時に見られる観客の数（DO が送る手間を抑えるため） */
-export const SPECTATORS_MAX = 500;
+const SPECTATORS_MAX = 500;
 /** 1 つの拠点から同時に開ける接続の数（1 つの拠点が枠を埋めないように） */
-export const SPECTATORS_PER_CLIENT = 5;
+const SPECTATORS_PER_CLIENT = 5;
 /** Worker が観客の拠点の鍵を DO に渡す見出し（Worker が上書きするので、観客は選べない） */
 export const SPECTATOR_KEY_HEADER = "X-Spectator-Key";
 

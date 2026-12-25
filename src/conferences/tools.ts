@@ -1,6 +1,7 @@
 // 学会の道具: list_conferences / read_call（Issue #5 の設計）
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { NO_CONFERENCE } from "../mcp/result";
 import { type ConferenceEnv, conferenceStub, RETRY_MS } from "./durable";
 import {
   type ConferenceRow,
@@ -158,7 +159,7 @@ export function registerConferenceTools(
           content: [
             {
               type: "text" as const,
-              text: "その学会はありません。list_conferences で id を確かめてください。",
+              text: NO_CONFERENCE,
             },
           ],
         };

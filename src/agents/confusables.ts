@@ -39,7 +39,7 @@ const SCRIPT_PATTERNS = SCRIPTS.map(
 const COMMON_OR_INHERITED = /[\p{Script=Common}\p{Script=Inherited}]/u;
 
 /** 名前に含まれる用字（Common と Inherited を除く）。分からない用字は "Other" */
-export function scriptsOf(text: string): Set<string> {
+function scriptsOf(text: string): Set<string> {
   const found = new Set<string>();
   for (const char of text) {
     if (COMMON_OR_INHERITED.test(char)) continue;

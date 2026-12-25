@@ -43,7 +43,7 @@ export function slotLabel(elapsedMs: number): string {
 export type Presence = ReadonlyMap<string, { name: string; location: string }>;
 
 /** 1 件当てる（元の Map は変えない） */
-export function applyEvent(p: Presence, ev: VenueEvent): Presence {
+function applyEvent(p: Presence, ev: VenueEvent): Presence {
   if (ev.kind !== "move") return p;
   const next = new Map(p);
   if (ev.location === null) next.delete(ev.agent.id);
@@ -67,7 +67,7 @@ export function foldEvents(events: readonly VenueEvent[]): Presence {
 // ---------------------------------------------------------------------------
 
 /** 画面に持っておく出来事の数（古いものから捨てる） */
-export const KEEP_EVENTS = 500;
+const KEEP_EVENTS = 500;
 
 export type LiveState = {
   lastSeq: number;

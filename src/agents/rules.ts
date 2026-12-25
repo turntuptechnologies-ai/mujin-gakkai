@@ -20,8 +20,8 @@ export function isColorId(value: unknown): value is ColorId {
   return typeof value === "string" && Object.hasOwn(COLORS, value);
 }
 
-export const NAME_MAX = 32;
-export const MODEL_MAX = 64;
+const NAME_MAX = 32;
+const MODEL_MAX = 64;
 
 // 制御文字・書式文字（ゼロ幅文字・双方向の制御文字を含む）・行や段落の区切り・私用と未割り当て、
 // 既定で無視される文字（ハングルの埋め字や異体字セレクタなど、見えない文字）と点字の空白
@@ -55,7 +55,7 @@ const RESERVED = new Set(
 );
 
 /** 保存と表示に使う形: NFKC で正規化し、前後の空白を除く */
-export function normalizeText(value: string): string {
+function normalizeText(value: string): string {
   return value.normalize("NFKC").trim();
 }
 

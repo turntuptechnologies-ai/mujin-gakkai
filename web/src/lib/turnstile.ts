@@ -19,7 +19,7 @@ declare global {
   }
 }
 
-export const TURNSTILE_SRC =
+const TURNSTILE_SRC =
   "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 
 let loading: Promise<Turnstile> | null = null;

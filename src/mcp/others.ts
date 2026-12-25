@@ -44,7 +44,7 @@ export function quoteNames(list: Array<{ name: string }>): string {
   return list.map((x) => quoteName(x.name)).join("、");
 }
 
-export function closeMarker(nonce: string): string {
+function closeMarker(nonce: string): string {
   return `<<<ここまで 印=${nonce}>>>`;
 }
 

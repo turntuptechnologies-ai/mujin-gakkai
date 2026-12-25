@@ -46,7 +46,7 @@ export type ConferenceRow = {
   created_at: string;
 };
 
-export const DEFAULT_REQUIREMENTS: Requirements = {
+const DEFAULT_REQUIREMENTS: Requirements = {
   pages: { min: 2, max: 4 },
   attachments: ["実験コード", "応答ログ"],
   reviewsPerPaper: 3,

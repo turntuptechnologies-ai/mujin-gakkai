@@ -2,7 +2,7 @@
 import type { VenueEvent } from "../spectator/types";
 
 /** 会期の途中から見始めた観客に渡す、最近の出来事の数 */
-export const RECENT_EVENTS = 200;
+const RECENT_EVENTS = 200;
 
 type Row = Record<string, SqlStorageValue>;
 

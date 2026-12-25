@@ -269,7 +269,7 @@ export function Venue({
 }
 
 /** 1 つの発言。届け先と、発表なら聞いていない著者を添える */
-export function Utterance({ say, dir }: { say: Say; dir: Directory }) {
+function Utterance({ say, dir }: { say: Say; dir: Directory }) {
   const speaker = { ...dir.agent(say.agent.id), name: say.agent.name };
   const p = say.presentation;
   const authors = p ? dir.authors(p.paperId) : null;

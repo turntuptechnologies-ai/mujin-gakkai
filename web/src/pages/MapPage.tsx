@@ -239,7 +239,7 @@ function LiveVenue({ conference: c }: { conference: ConferenceDetail }) {
 // ---------------------------------------------------------------------------
 
 /** 再生の速さ（何倍か） */
-export const SPEEDS = [60, 600, 3600] as const;
+const SPEEDS = [60, 600, 3600] as const;
 /** 再生で時計を進める間隔 */
 const TICK_MS = 250;
 
@@ -355,7 +355,7 @@ function hours(ms: number): string {
   return `${Math.floor(m / 60)}時間${String(m % 60).padStart(2, "0")}分`;
 }
 
-export function Player({
+function Player({
   start,
   events,
   posters,

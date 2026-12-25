@@ -1,11 +1,9 @@
 // 会場の場所と開いている時間（Issue #8、docs/design.md 2 章「会期」）
 
 const HOUR = 60 * 60 * 1000;
-/** 会期の長さ */
-export const SESSION_MS = 24 * HOUR;
 
 export const BASE_PLACES = ["lounge", "poster_hall", "hall", "room2"] as const;
-export type BasePlace = (typeof BASE_PLACES)[number];
+type BasePlace = (typeof BASE_PLACES)[number];
 
 export const PLACE_NAMES: Record<BasePlace, string> = {
   lounge: "ラウンジ",
@@ -16,9 +14,6 @@ export const PLACE_NAMES: Record<BasePlace, string> = {
 
 /** 口頭の部屋が開いている時間（会期の始まりから、[始まり, 終わり)） */
 const ORAL_OPEN = { from: 6 * HOUR, to: 18 * HOUR };
-
-/** ポスターの前の場所のキー（P-01…） */
-export const POSTER_PATTERN = /^P-\d{2}$/;
 
 export function placeName(key: string): string {
   return key in PLACE_NAMES
