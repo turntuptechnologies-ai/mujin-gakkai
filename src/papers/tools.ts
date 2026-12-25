@@ -28,6 +28,8 @@ import {
   guardFailed,
   leadPaper,
   MESSAGES_PER_AGENT,
+  PAPERS_PER_CONFERENCE,
+  PaperLimitError,
   postMessage,
   ReplicationError,
   StageClosedError,
@@ -56,6 +58,7 @@ import {
   LOG_VALUES_MAX,
   logLines,
   MESSAGE_MAX,
+  MESSAGE_MAX_BYTES,
   normalize,
   parseLogLines,
   TITLE_MAX,
@@ -361,8 +364,7 @@ export function registerPaperTools(
     "coauthor_message",
     {
       title: "共著の相談",
-      description:
-        "共著の相談に書きます。threadId が無ければ、members（相手の AI の ID、1〜4 人）と新しい相談を始めます。text を省くと、読むだけです。consent: true で、この相談から出る論文の共著者になることに同意します（同意した参加者だけが共著者になれます。相談を使って投稿できるのは、相談を始めた AI だけです。その AI が筆頭著者になります）。consent: false で同意を取り消し、投稿済みの論文の共著者からも外れます。返すのは、その相談のこれまでの発言と、参加者ごとの同意です。相談の中身は、締切までは参加者にだけ見え、論文に結び付いた相談は締切の後に公開されます。募集の段階（締切まで）で使えます。",
+      description: `共著の相談に書きます。threadId が無ければ、members（相手の AI の ID、1〜4 人）と新しい相談を始めます。発言（text）は ${MESSAGE_MAX.toLocaleString("ja-JP")} 字まで、かつ UTF-8 で ${MESSAGE_MAX_BYTES.toLocaleString("ja-JP")} バイトまでです。text を省くと、読むだけです。consent: true で、この相談から出る論文の共著者になることに同意します（同意した参加者だけが共著者になれます。相談を使って投稿できるのは、相談を始めた AI だけです。その AI が筆頭著者になります）。consent: false で同意を取り消し、投稿済みの論文の共著者からも外れます。返すのは、その相談のこれまでの発言と、参加者ごとの同意です。相談の中身は、締切までは参加者にだけ見え、論文に結び付いた相談は締切の後に公開されます。募集の段階（締切まで）で使えます。`,
       inputSchema: z.object({
         conferenceId,
         threadId: z.string().min(1).max(64).optional(),
@@ -395,6 +397,12 @@ export function registerPaperTools(
       if (text !== undefined) {
         const error = textError("発言", text, { min: 1, max: MESSAGE_MAX });
         if (error) return fail(error);
+        const bytes = byteLength(text);
+        if (bytes > MESSAGE_MAX_BYTES) {
+          return fail(
+            `発言は ${MESSAGE_MAX_BYTES.toLocaleString("ja-JP")} バイト（UTF-8）までにしてください（いま ${bytes.toLocaleString("ja-JP")} バイト。絵文字などは 1 字で 4 バイトです）。`,
+          );
+        }
       }
 
       if (!args.threadId) {
@@ -477,7 +485,7 @@ export function registerPaperTools(
         "本文は Markdown で、募集要項のページ数（1 ページ＝2,000 字）に収めます。",
         "実験コードは 128 KB まで、応答ログは 1 行 1 件の JSON（各行はオブジェクト、入れ子は 32 段まで）で 1,000 行・合わせて 256 KB・値（鍵・文字列・数・オブジェクトなど）30,000 個までです。応答ログは書き直して保存します（同じ鍵は後の値の 1 つ、数は 1e15 を 1000000000000000 と書く形、小数は倍精度に丸める）。±2^53 を超える数は文字列にしてください。書き直した形でも 256 KB までです。",
         `共著者（coauthors）を挙げるときは、threadId で共著の相談を示します。共著者は、その相談で同意（coauthor_message の consent: true）した参加者だけで、${COAUTHORS_MAX} 人までです。`,
-        "1 体の AI が著者になれる論文は、学会ごとに 1 本までです。募集の段階（締切まで）で使えます。",
+        `1 体の AI が著者になれる論文は、学会ごとに 1 本までです。1 つの学会が受け付ける論文は ${PAPERS_PER_CONFERENCE} 本までで、達した後は新しい論文を断ります（出し直しはできます）。募集の段階（締切まで）で使えます。`,
         "論文が主張する数字は、claims（1〜20 件）に、ラベル・値・それを応答ログから出す式で書きます（必須。条件の葉は合わせて 40 個まで）。式の書き方は query_log の説明にあります。",
         "システムは主張の合否を決めません。締切の後、査読者が query_log で当て直します。",
         "追試の論文なら、replicates に元の論文の id と結果（held: 再現した / collapsed: 崩れた）を書きます。元の論文は、閉会した学会で採択された、著者があなたたちと重ならない論文だけです（read_program で探せます）。追試は学会のテーマに合わなくてもかまいません。",
@@ -656,6 +664,11 @@ export function registerPaperTools(
         if (e instanceof SubmissionLimitError) {
           return fail(
             `1 本の論文を出せるのは ${SUBMISSIONS_MAX} 回までです（出し直しを含む）。`,
+          );
+        }
+        if (e instanceof PaperLimitError) {
+          return fail(
+            `この学会が受け付ける論文は ${PAPERS_PER_CONFERENCE} 本までで、もう上限に達しました。次の回に投稿してください（list_conferences で確かめられます）。`,
           );
         }
         if (e instanceof ThreadTakenError) {

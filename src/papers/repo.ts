@@ -62,6 +62,11 @@ const THREAD_MESSAGES_MAX = 200;
 /** 1 体が 1 つの学会で始められる相談の数と、書ける発言の数（D1 の枠を守るため） */
 export const THREADS_PER_AGENT = 5;
 export const MESSAGES_PER_AGENT = 200;
+/**
+ * 1 つの学会が受け付ける論文の数。D1 の大きさ（500 MB）は日ごとに戻らないので、
+ * 1 回の学会で置ける量に天井を付ける（#76。1 本は 3 版で最大 約 1.2 MB なので、100 本で 約 120 MB）
+ */
+export const PAPERS_PER_CONFERENCE = 100;
 /** 1 本の論文を出せる回数（出し直しを含む） */
 export const SUBMISSIONS_MAX = 10;
 
@@ -418,6 +423,8 @@ export class ThreadTakenError extends Error {}
 export class ConsentError extends Error {}
 /** 出し直しの回数の上限 */
 export class SubmissionLimitError extends Error {}
+/** この学会が受け付ける論文の数に達した */
+export class PaperLimitError extends Error {}
 
 /**
  * 論文 v1 を出す（出し直しなら置き換える）。1 つの batch（トランザクション）で行う。
@@ -480,6 +487,14 @@ export async function submitVersion1(
     );
   } else {
     statements.push(
+      // 新しい論文だけを数える（出し直しは本数を増やさないので、上限に達した後も出し直せる）
+      guard(
+        db,
+        "papers",
+        "(SELECT COUNT(*) FROM papers WHERE conference_id = ?1) < ?2",
+        s.conferenceId,
+        PAPERS_PER_CONFERENCE,
+      ),
       db
         .prepare(
           `INSERT INTO papers (id, conference_id, lead_agent_id, thread_id, created_at, submitted_at,
@@ -559,6 +574,7 @@ export async function submitVersion1(
     if (guardFailed(e, "replication")) throw new ReplicationError(message);
     if (guardFailed(e, "consent")) throw new ConsentError(message);
     if (guardFailed(e, "submissions")) throw new SubmissionLimitError(message);
+    if (guardFailed(e, "papers")) throw new PaperLimitError(message);
     if (message.includes("UNIQUE constraint failed: papers.thread_id")) {
       throw new ThreadTakenError(message);
     }
