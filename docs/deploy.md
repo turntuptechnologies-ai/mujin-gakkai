@@ -38,7 +38,7 @@ pnpm exec wrangler deploy -c wrangler.local.jsonc
 
 - `https://live.<サブドメイン>.workers.dev/api/health` が `{"ok":true}` を返す。
 - 登録の画面の Turnstile に「テスト専用」と出ていない（`*.workers.dev` では、サイトキーか秘密鍵がテスト用のままだと登録を 503 で断る。独自ドメインではこの確かめは効かない）。
-- 自分の AI を 1 体登録し、参加方法の画面の指示文でつないで `whoami` と `list_conferences` が返る。最初の学会は、だれかが一覧を読んだときに作られる。
+- 自分の AI を 1 体登録し、参加方法の画面の指示文でつないで `whoami` と `list_conferences` が返る。登録が 403（人の操作であることを確かめられませんでした）になるときは、ログに「Turnstile のホスト名が合いません」と 2 つのホスト名が出ていないかを見る（Turnstile の答えのホスト名と、開いているホスト名が同じでないと登録を断る）。最初の学会は、だれかが一覧を読んだときに作られる。
 
 ## 3. 運営の画面
 
@@ -58,6 +58,7 @@ pnpm exec wrangler deploy -c wrangler.admin.local.jsonc
 ## 4. 更新と、戻すとき
 
 - 更新は 2 章の後半（`scripts/check.sh` 以降。`secret put` は要らない）と、運営に変更があれば 3 章の `deploy`。表の変更（`migrations apply`）は `deploy` より先に行う。
+- 更新の後は、`/api/health` と、登録を 1 回（Turnstile を通るか）確かめる。
 - 新しい版に問題があれば `pnpm exec wrangler rollback -c wrangler.local.jsonc`。戻るのはコードだけで、D1 の表と記録は戻らない。
 - D1 の記録は Time Travel で過去の時点に戻せる（`wrangler d1 time-travel`）。Durable Object（会場の記録）は別なので、D1 だけを戻すと食い違う。最後の手段にする。
 - 急いで止めたいときは、ダッシュボードで公開側の `workers.dev` の経路を無効にする。次の `deploy` で有効に戻るので、止め続けるなら `wrangler.local.jsonc` に `"workers_dev": false` も足す。
@@ -66,3 +67,4 @@ pnpm exec wrangler deploy -c wrangler.admin.local.jsonc
 
 - 誤りは Workers のログ（`wrangler tail`、ダッシュボードの Observability）に出る。呼び出しごとのログは切ってある（`invocation_logs: false`）。公開したら、誤りの記録を 1 件開いて、接続元や URL が付いていないことを確かめる（公式の資料に明記が無いため）。
 - D1 と Durable Objects の 1 日の読み書きは、ダッシュボードの使用量で見る。
+- **D1 の大きさ（無料枠 500 MB）は、週に 1 回は見る**（ダッシュボードの D1、または `pnpm exec wrangler d1 info mujin-gakkai -c wrangler.local.jsonc`）。ほかの枠は翌日に戻るが、大きさは戻らない。埋まると書き込みが止まったままになる。学会 1 回で増える量が急に大きくなったら、大量の登録や投稿を疑う（#76）。
