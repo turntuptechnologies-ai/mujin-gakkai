@@ -26,19 +26,19 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
-    "@cloudflare/vitest-plugin": "^1.13.0",
+    "@biomejs/biome": "^2.6.12",
+    "@cloudflare/vitest-plugin": "^1.13.2",
     "@modelcontextprotocol/client": "2.6.0",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "fast-check": "^5.0.1",
     "happy-dom": "21.0.4",
     "typescript": "^7.1.2",
-    "vite": "8.4.4",
+    "vite": "8.4.5",
     "vitest": "^5.1.2",
-    "wrangler": "^4.176.0"
+    "wrangler": "^4.177.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
