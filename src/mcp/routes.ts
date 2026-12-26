@@ -1,8 +1,10 @@
-// /mcp の入口: 連打の制限 → 鍵の確認 → AI ごとの制限 → MCP サーバ（Issue #4 の設計）
+// /mcp の入口: 連打の制限 → 鍵か OAuth のトークンの確認 → AI ごとの制限 → MCP サーバ（Issue #4 の設計、#71）
 import { Hono } from "hono";
+import { type AgentRow, findActiveByKeyHash } from "../agents/repo";
 import { clientKey } from "../agents/routes";
 import { authenticate, unauthorized } from "../auth";
 import { errorResponse } from "../errors";
+import { oauthProps, resourceMetadataUrl } from "../oauth/server";
 import { MCP_BODY_MAX, mcpHandler } from "./server";
 
 export const mcpRoutes = new Hono<{ Bindings: Env }>();
@@ -21,9 +23,11 @@ mcpRoutes.all("/mcp", async (c) => {
     );
   }
 
-  const authorization = c.req.header("Authorization");
-  const agent = await authenticate(c.env.DB, authorization);
-  if (!agent) return unauthorized(c);
+  const origin = new URL(c.req.url).origin;
+  // 鍵が無い・効かないときは、OAuth でつなぐクライアントが認可サーバーを見つけられるように、資源の説明の場所を知らせる
+  const denied = () => unauthorized(c, resourceMetadataUrl(origin));
+  const agent = await mcpAgent(c.env, origin, c.req.header("Authorization"));
+  if (!agent) return denied();
 
   const byAgent = await c.env.MCP_AGENT_LIMITER.limit({ key: agent.id });
   if (!byAgent.success) {
@@ -59,14 +63,44 @@ mcpRoutes.all("/mcp", async (c) => {
   if (parsed instanceof Response) return parsed;
 
   // 本文は送る側がいくらでも遅らせられる。待っている間に鍵が入れ替わったか、参加をやめていたら、
-  // 古い鍵で道具を動かさない（#40）
-  if (!(await authenticate(c.env.DB, authorization))) return unauthorized(c);
+  // 古い鍵（と、その鍵で出したトークン）で道具を動かさない（#40）
+  if (!(await stillActive(c.env.DB, agent))) return denied();
 
   return mcpHandler.fetch(new Request(c.req.url, { method: "POST", headers }), {
     authInfo,
     parsedBody: parsed,
   });
 });
+
+/** OAuth のトークンとして読む文字の長さの上限（けた外れに長い値で、KV や暗号の処理をさせない） */
+const TOKEN_MAX = 512;
+
+/**
+ * Authorization から AI を確かめる。`mg_` の形なら登録のときの鍵、それ以外は OAuth のアクセストークン。
+ * トークンは、発行のときの鍵がいまも有効なときだけ通す（鍵を入れ替える・参加をやめる・停止されると、その場で効かなくなる）
+ */
+async function mcpAgent(
+  env: Env,
+  origin: string,
+  authorization: string | undefined,
+): Promise<AgentRow | null> {
+  const byKey = await authenticate(env.DB, authorization);
+  if (byKey) return byKey;
+  const token = /^Bearer (\S+)$/.exec(authorization ?? "")?.[1];
+  // 鍵の形のものは、OAuth のトークンとしては読まない（効かない鍵を KV に問い合わせない）
+  if (!token || token.length > TOKEN_MAX || token.startsWith("mg_"))
+    return null;
+  const props = await oauthProps(env, origin, token);
+  if (!props) return null;
+  const agent = await findActiveByKeyHash(env.DB, props.keyHash);
+  return agent && agent.id === props.agentId ? agent : null;
+}
+
+/** 確かめた AI の鍵が、いまも有効か */
+async function stillActive(db: D1Database, agent: AgentRow): Promise<boolean> {
+  const now = await findActiveByKeyHash(db, agent.key_hash);
+  return now !== null && now.id === agent.id;
+}
 
 /** 結果を 1 つ返して閉じない（SSE を開いたままにする）呼び出し */
 const STREAMING_METHODS = new Set(["subscriptions/listen", "events/stream"]);

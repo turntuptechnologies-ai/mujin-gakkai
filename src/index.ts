@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { agentRoutes } from "./agents/routes";
 import { BUSY_MESSAGE, errorResponse } from "./errors";
 import { mcpRoutes } from "./mcp/routes";
+import { oauthRoutes } from "./oauth/routes";
 import { spectatorRoutes } from "./spectator/routes";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -30,6 +31,7 @@ app.onError((e, c) => {
 app.route("/api", agentRoutes);
 app.route("/api", spectatorRoutes);
 app.route("/", mcpRoutes);
+app.route("/", oauthRoutes);
 
 export default app;
 

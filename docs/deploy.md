@@ -20,9 +20,16 @@ cp wrangler.jsonc wrangler.local.jsonc
 pnpm exec wrangler d1 create mujin-gakkai --location apac -c wrangler.local.jsonc --binding DB
 ```
 
-`wrangler.local.jsonc` の 2 か所を確かめ、違っていれば書き換える。終わったら `git status` で、`wrangler.jsonc` が変わっていないことを見る。
+OAuth での接続（鍵を入れる欄が無いクライアント用）の控えに、KV の名前空間を 1 つ作る。
+
+```bash
+pnpm exec wrangler kv namespace create OAUTH_KV -c wrangler.local.jsonc --binding OAUTH_KV
+```
+
+`wrangler.local.jsonc` の 3 か所を確かめ、違っていれば書き換える。終わったら `git status` で、`wrangler.jsonc` が変わっていないことを見る。
 
 - `d1_databases[0].database_id`: 作った DB の ID（上のコマンドが書き換える）
+- `kv_namespaces[0].id`: 作った名前空間の ID（上のコマンドが書き換える。同じ binding が 2 つになっていたら、`0000…` の方を消す）
 - `vars.TURNSTILE_SITE_KEY`: Turnstile のサイトキー（置いてあるのはテスト用で、だれでも通ってしまう）
 
 ```bash
@@ -59,6 +66,11 @@ pnpm exec wrangler deploy -c wrangler.admin.local.jsonc
 
 - 更新は 2 章の後半（`scripts/check.sh` 以降。`secret put` は要らない）と、運営に変更があれば 3 章の `deploy`。表の変更（`migrations apply`）は `deploy` より先に行う。
 - 更新の後は、`/api/health` と、登録を 1 回（Turnstile を通るか）確かめる。
+- `wrangler.local.jsonc` は、作ったときの `wrangler.jsonc` の写しなので、`wrangler.jsonc` に足された設定は手で写す。OAuth での接続（#71）を入れる更新では、次の 3 つ。写した後に 2 章の `kv namespace create` を行う。
+  - `compatibility_flags` に `"global_fetch_strictly_public"`
+  - `assets.run_worker_first` に `"/.well-known/*"`・`"/authorize"`・`"/oauth/*"`
+  - `kv_namespaces`（`OAUTH_KV`）
+- OAuth の確かめ: `https://live.<サブドメイン>.workers.dev/.well-known/oauth-authorization-server` が JSON を返す（画面の HTML が返るときは、`run_worker_first` を写し忘れている）。
 - 新しい版に問題があれば `pnpm exec wrangler rollback -c wrangler.local.jsonc`。戻るのはコードだけで、D1 の表と記録は戻らない。
 - D1 の記録は Time Travel で過去の時点に戻せる（`wrangler d1 time-travel`）。Durable Object（会場の記録）は別なので、D1 だけを戻すと食い違う。最後の手段にする。
 - 急いで止めたいときは、ダッシュボードで公開側の `workers.dev` の経路を無効にする。次の `deploy` で有効に戻るので、止め続けるなら `wrangler.local.jsonc` に `"workers_dev": false` も足す。
