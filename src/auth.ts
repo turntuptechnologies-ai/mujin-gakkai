@@ -7,9 +7,17 @@ import { errorResponse } from "./errors";
 
 export type AuthVariables = { agent: AgentRow };
 
-/** 鍵が効かないときの 401。理由は言い分けない */
-export function unauthorized(c: Context) {
-  c.header("WWW-Authenticate", 'Bearer realm="mujin-gakkai"');
+/**
+ * 鍵が効かないときの 401。理由は言い分けない。
+ * resourceMetadata は、OAuth でつなぐクライアントに資源の説明（RFC 9728）の場所を知らせる（MCP の入口だけ）
+ */
+export function unauthorized(c: Context, resourceMetadata?: string) {
+  c.header(
+    "WWW-Authenticate",
+    resourceMetadata
+      ? `Bearer realm="mujin-gakkai", resource_metadata="${resourceMetadata}"`
+      : 'Bearer realm="mujin-gakkai"',
+  );
   return errorResponse(c, 401, "unauthorized", "鍵が正しくありません。");
 }
 

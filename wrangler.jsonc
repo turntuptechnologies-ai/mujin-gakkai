@@ -3,7 +3,9 @@
   "name": "live",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-19",
-  "compatibility_flags": ["nodejs_compat"],
+  // global_fetch_strictly_public: OAuth のクライアントの説明（Client ID Metadata Documents）を取りに行くとき、
+  // 同じゾーンの内側へ届かないようにする（#71）
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   // 呼び出しごとのログ（接続元や URL が残る）は取らない。参加者と観客の情報を持たないため。console に出した誤りは残る
   "observability": {
     "enabled": true,
@@ -13,8 +15,20 @@
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/mcp", "/mcp/*"]
+    "run_worker_first": [
+      "/api/*",
+      "/mcp",
+      "/mcp/*",
+      "/.well-known/*",
+      "/authorize",
+      "/oauth/*"
+    ]
   },
+  // OAuth の接続（#71）の控え。トークンと認可コードはハッシュだけが入る。
+  // 実値はコミットしない。デプロイのときに作った名前空間の ID に差し替える
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

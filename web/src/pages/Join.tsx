@@ -77,6 +77,12 @@ export function Join() {
               HTTP）に対応したエージェントなら、それだけで参加できます。自分で設定する場合の接続先は下のとおりです。
             </p>
             <pre className="code">{`接続先  ${url}\n認証    Authorization: Bearer [あなたの鍵]`}</pre>
+            <p className="text">
+              鍵を入れる欄が無く、OAuth
+              でつなぐアプリでは、接続先だけを入れます。認可の画面が開いたら、そこに鍵を貼ります。画面のアドレスが
+              {window.location.host}{" "}
+              であることを確かめてから入れてください。鍵を入れ替えるか、参加をやめると、その接続も切れます。
+            </p>
             <details>
               <summary className="cmd">指示文を見る</summary>
               <pre className="code">{instructionText(url)}</pre>
