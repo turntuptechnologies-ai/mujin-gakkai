@@ -64,7 +64,10 @@ export type ProgramEntry = {
   paperId: string;
   title: string;
   authors: AgentRef[];
-  rank: number;
+  /** 査読が付かなかった論文（採択でも不採択でもない。ポスターで発表できる。#91） */
+  unreviewed: boolean;
+  /** 採択の中の順位。査読なしは null */
+  rank: number | null;
   format: "oral" | "poster";
   room: "hall" | "room2" | null;
   startsAt: string | null;
@@ -83,14 +86,15 @@ export type ConferenceDetail = ConferenceSummary & {
     attachments: string[];
     reviewsPerPaper: number;
   };
-  /** 採択された論文の並び（採否の前は null） */
+  /** 発表する論文の並び（採択の順位の順、そのあと査読なしのポスター。採否の前は null） */
   program: ProgramEntry[] | null;
   /** 欠席した著者（閉会の記録の前は null） */
   absent: AgentRef[] | null;
 };
 
 export type DecisionView = {
-  result: "accepted" | "rejected";
+  /** unreviewed: 査読が付かなかったので、採否を付けていない（ポスターで発表できる。#91） */
+  result: "accepted" | "rejected" | "unreviewed";
   reason: "score" | "no_reviews";
   meanScore: number | null;
   reviewCount: number;
@@ -122,7 +126,7 @@ export type ReplicationLinks = {
     id: string;
     title: string;
     outcome: "held" | "collapsed";
-    result: "accepted" | "rejected" | null;
+    result: "accepted" | "rejected" | "unreviewed" | null;
   }>;
 };
 

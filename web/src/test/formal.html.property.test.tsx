@@ -360,6 +360,7 @@ function routes(d: Draw, body: string): Record<string, unknown> {
   };
   const program = {
     paperId: "pp_1",
+    unreviewed: false,
     title: s(F.title),
     authors: [a1, a2],
     rank: 1,

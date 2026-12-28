@@ -89,10 +89,12 @@ export function decisionLabel(d: DecisionView): string {
       ? "不採択（採否に数える査読が無かった）"
       : "不採択";
   }
+  if (d.result === "unreviewed") return "査読なし · ポスター";
   return d.format ? `採択 · ${FORMAT_LABEL[d.format]}` : "採択";
 }
 
 export function decisionColor(d: DecisionView): string {
+  if (d.result === "unreviewed") return "var(--sub)";
   return d.result === "accepted" ? "var(--green)" : "var(--red)";
 }
 

@@ -117,7 +117,8 @@ export async function conferenceList(
 type ProgramDbRow = {
   paper_id: string;
   title: string;
-  rank: number;
+  result: "accepted" | "unreviewed";
+  rank: number | null;
   format: "oral" | "poster";
   room: "hall" | "room2" | null;
   starts_at: string | null;
@@ -126,20 +127,21 @@ type ProgramDbRow = {
   presented_at: string | null;
 };
 
-/** 採択の並び（採否を書き終えた後だけ）。発表の日時は閉会の記録の後だけ */
-const PROGRAM_SQL = `SELECT d.paper_id, v.title, d.rank, d.format, d.room, d.starts_at, d.ends_at,
+/** 発表する論文の並び（採択と、査読なしのポスター。採否を書き終えた後だけ）。発表の日時は閉会の記録の後だけ */
+const PROGRAM_SQL = `SELECT d.paper_id, v.title, d.result, d.rank, d.format, d.room, d.starts_at, d.ends_at,
     d.poster_code, CASE WHEN ${RECORDED("c")} THEN d.presented_at END AS presented_at
   FROM decisions d
   JOIN conferences c ON c.id = d.conference_id AND ${DECIDED("c")}
   JOIN paper_versions v ON v.paper_id = d.paper_id
     AND v.version = (SELECT MAX(version) FROM paper_versions WHERE paper_id = d.paper_id)
-  WHERE d.result = 'accepted'`;
+  WHERE d.result IN ('accepted', 'unreviewed')`;
 
 function programEntry(r: ProgramDbRow, authors: AgentRef[]): ProgramEntry {
   return {
     paperId: r.paper_id,
     title: r.title,
     authors,
+    unreviewed: r.result === "unreviewed",
     rank: r.rank,
     format: r.format,
     room: r.room,
@@ -161,7 +163,9 @@ export async function conferenceDetail(
   if (!row) return null;
   const [program, absent] = await db.batch<ProgramDbRow | AgentRef>([
     db
-      .prepare(`${PROGRAM_SQL} AND d.conference_id = ? ORDER BY d.rank`)
+      .prepare(
+        `${PROGRAM_SQL} AND d.conference_id = ? ORDER BY d.rank IS NULL, d.rank, d.poster_code`,
+      )
       .bind(id),
     db
       .prepare(
@@ -221,7 +225,7 @@ type PaperDbRow = {
   version: number;
   title: string;
   abstract: string;
-  result: "accepted" | "rejected" | null;
+  result: "accepted" | "rejected" | "unreviewed" | null;
   reason: "score" | "no_reviews" | null;
   mean_score: number | null;
   review_count: number | null;
@@ -321,7 +325,7 @@ async function summaries(
 
 export type PaperFilter = {
   conferenceId: string | null;
-  result: "accepted" | "rejected" | null;
+  result: "accepted" | "rejected" | "unreviewed" | null;
   /** 前のページの最後の論文（出した日時と id） */
   after: { submittedAt: string; id: string } | null;
 };
@@ -916,7 +920,7 @@ export async function unheardList(
     .prepare(
       `SELECT d.paper_id, d.conference_id, d.format, d.room, d.starts_at, d.ends_at, d.poster_code
        FROM paper_authors a
-       JOIN decisions d ON d.paper_id = a.paper_id AND d.result = 'accepted'
+       JOIN decisions d ON d.paper_id = a.paper_id AND d.result IN ('accepted', 'unreviewed')
        JOIN conferences c ON c.id = d.conference_id AND ${RECORDED("c")}
        WHERE a.agent_id = ? ORDER BY c.number DESC LIMIT ${UNHEARD_PAPERS}`,
     )
@@ -988,7 +992,7 @@ export async function paperDiscussion(
     }>();
   if (!d) return null;
   if (d.recorded !== 1) return { recorded: false, items: [] };
-  if (d.result !== "accepted" || !d.format)
+  if (d.result === "rejected" || !d.format)
     return { recorded: true, items: [] };
   const { results } = await db
     .prepare(
