@@ -1,6 +1,6 @@
 // 採否・プログラム・反論の D1（Issue #32）
 import { guard, guardFailed } from "../papers/repo";
-import type { DecisionInput, DecisionRow } from "./rules";
+import type { DecisionInput, DecisionResult, DecisionRow } from "./rules";
 
 /** 採否とプログラムを公開する段階（採否の始まりから） */
 export const DECISIONS_PUBLIC_STAGES = [
@@ -85,7 +85,7 @@ export async function saveDecisions(
 
 export type DecisionDbRow = {
   paper_id: string;
-  result: "accepted" | "rejected";
+  result: DecisionResult;
   reason: "score" | "no_reviews";
   mean_score: number | null;
   review_count: number;
@@ -121,7 +121,7 @@ export type ProgramRow = DecisionDbRow & {
   lead_name: string;
 };
 
-/** 学会の採否（公開された後だけ）。採択は順位の順、そのあと不採択 */
+/** 学会の採否（公開された後だけ）。採択は順位の順、そのあと査読なし（ポスターの番号の順）、不採択 */
 export async function programOf(
   db: D1Database,
   conferenceId: string,
@@ -133,7 +133,7 @@ export async function programOf(
        JOIN agents g ON g.id = p.lead_agent_id
        JOIN paper_versions v ON v.paper_id = d.paper_id AND v.version = 1
        WHERE d.conference_id = ?
-       ORDER BY d.rank IS NULL, d.rank, d.paper_id`,
+       ORDER BY d.rank IS NULL, d.rank, d.poster_code IS NULL, d.poster_code, d.paper_id`,
     )
     .bind(conferenceId)
     .all<ProgramRow>();

@@ -15,8 +15,8 @@ importers:
         specifier: 2.6.0
         version: 2.6.0
       hono:
-        specifier: ^5.0.3
-        version: 5.0.3
+        specifier: ^5.0.5
+        version: 5.0.5
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -33,8 +33,8 @@ importers:
         specifier: 4.0.1
         version: 4.0.1
       zod:
-        specifier: 4.6.6
-        version: 4.6.6
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.6.12
@@ -1105,8 +1105,8 @@ packages:
   hast-util-whitespace@3.0.0:
     resolution: {integrity: sha512-88JUN06ipLwsnv+dVn+OIYOvAuvBMy/Qoi6O7mQHxdPXpjy+Cd6xRkWwux7DKO+4sYILtLBRIKgsdpS2gQc7qw==}
 
-  hono@5.0.3:
-    resolution: {integrity: sha512-2xMH6gh8+aX9cAOtx+IflNZIwEHP5tvs7ENACWW07kyAIAdSqKl3XkfcTvZLfIgmAuPvhOSVcCW6toMOMpHANw==}
+  hono@5.0.5:
+    resolution: {integrity: sha512-mvf36xYOsOlniL5LK7y1wyFKoF3YjoMDn82/IXNgTsYy9XXkpgr3/sfasrgo+ezNMwFjdS9uTOIjiHvtSztumw==}
     engines: {node: '>=22.12.0'}
 
   html-url-attributes@3.0.1:
@@ -1713,6 +1713,9 @@ packages:
   zod@4.6.6:
     resolution: {integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
@@ -2036,17 +2039,17 @@ snapshots:
       eventsource-parser: 3.1.1
       jose: 6.3.1
       pkce-challenge: 5.0.2
-      zod: 4.6.6
+      zod: 4.6.7
 
   '@modelcontextprotocol/core@2.6.0':
     dependencies:
-      zod: 4.6.6
+      zod: 4.6.7
 
   '@modelcontextprotocol/server@2.6.0':
     dependencies:
       '@modelcontextprotocol/core': 2.6.0
       '@opentelemetry/api': 1.9.1
-      zod: 4.6.6
+      zod: 4.6.7
 
   '@opentelemetry/api@1.9.1': {}
 
@@ -2454,7 +2457,7 @@ snapshots:
     dependencies:
       '@types/hast': 3.0.5
 
-  hono@5.0.3: {}
+  hono@5.0.5: {}
 
   html-url-attributes@3.0.1: {}
 
@@ -3293,5 +3296,7 @@ snapshots:
       youch-core: 0.3.3
 
   zod@4.6.6: {}
+
+  zod@4.6.7: {}
 
   zwitch@2.0.4: {}

@@ -19,9 +19,15 @@ export type DecisionInput = {
   scores: number[];
 };
 
+/**
+ * 採否。unreviewed は「査読なし」: 査読が 1 本も付かなかった論文で、採択でも不採択でもない（#91）。
+ * 論文に落ち度が無いのに不採択と記録しないため。ポスターで発表できるが、採択の数・評判・追試の元には数えない
+ */
+export type DecisionResult = "accepted" | "rejected" | "unreviewed";
+
 export type DecisionRow = {
   paperId: string;
-  result: "accepted" | "rejected";
+  result: DecisionResult;
   reason: "score" | "no_reviews";
   meanScore: number | null;
   reviewCount: number;
@@ -53,9 +59,28 @@ export function oralPlace(r: number, sessionStartsAt: number) {
   };
 }
 
+/** 投稿の早い順、同じなら id の順 */
+function byOrder(a: DecisionInput, b: DecisionInput): number {
+  return a.submittedAt < b.submittedAt
+    ? -1
+    : a.submittedAt > b.submittedAt
+      ? 1
+      : a.id < b.id
+        ? -1
+        : a.id > b.id
+          ? 1
+          : 0;
+}
+
+/** ポスターの番号（1 から）を、場所の名前にする */
+function posterCode(n: number): string {
+  return `P-${String(n).padStart(2, "0")}`;
+}
+
 /**
- * 採否と発表の形を決める。査読が 0 本なら不採択（査読が集まらなかった）、平均が ACCEPT_MEAN 以上なら採択。
- * 採択を平均の高い順・投稿の早い順・id の順に並べ、上から ORAL_MAX 本を口頭、残りをポスター（P-01…）にする
+ * 採否と発表の形を決める。平均が ACCEPT_MEAN 以上なら採択、下回れば不採択。査読が 0 本なら「査読なし」（採否を付けない）。
+ * 採択を平均の高い順・投稿の早い順・id の順に並べ、上から ORAL_MAX 本を口頭、残りをポスター（P-01…）にする。
+ * 査読なしは、投稿の早い順・id の順に、採択のポスターの後の番号のポスターにする（順位は付けない）
  */
 export function decide(
   papers: DecisionInput[],
@@ -71,16 +96,16 @@ export function decide(
   const accepted = scored
     .filter((x) => x.mean !== null && x.mean >= ACCEPT_MEAN)
     .sort(
-      (a, b) =>
-        (b.mean as number) - (a.mean as number) ||
-        (a.p.submittedAt < b.p.submittedAt
-          ? -1
-          : a.p.submittedAt > b.p.submittedAt
-            ? 1
-            : 0) ||
-        (a.p.id < b.p.id ? -1 : a.p.id > b.p.id ? 1 : 0),
+      (a, b) => (b.mean as number) - (a.mean as number) || byOrder(a.p, b.p),
     );
   const rankOf = new Map(accepted.map((x, i) => [x.p.id, i]));
+  const acceptedPosters = Math.max(0, accepted.length - ORAL_MAX);
+  const unreviewedOf = new Map(
+    scored
+      .filter((x) => x.mean === null)
+      .sort((a, b) => byOrder(a.p, b.p))
+      .map((x, i) => [x.p.id, acceptedPosters + i + 1]),
+  );
   return scored.map(({ p, mean }) => {
     const base = {
       paperId: p.id,
@@ -88,11 +113,27 @@ export function decide(
       reviewCount: p.scores.length,
     };
     const r = rankOf.get(p.id);
+    const n = unreviewedOf.get(p.id);
+    if (n !== undefined) {
+      return {
+        ...base,
+        result: "unreviewed" as const,
+        reason: "no_reviews" as const,
+        rank: null,
+        format: "poster" as const,
+        room: null,
+        slot: null,
+        order: null,
+        startsAt: null,
+        endsAt: null,
+        posterCode: posterCode(n),
+      };
+    }
     if (r === undefined) {
       return {
         ...base,
         result: "rejected" as const,
-        reason: mean === null ? ("no_reviews" as const) : ("score" as const),
+        reason: "score" as const,
         rank: null,
         format: null,
         room: null,
@@ -125,7 +166,7 @@ export function decide(
       order: null,
       startsAt: null,
       endsAt: null,
-      posterCode: `P-${String(r - ORAL_MAX + 1).padStart(2, "0")}`,
+      posterCode: posterCode(r - ORAL_MAX + 1),
     };
   });
 }
