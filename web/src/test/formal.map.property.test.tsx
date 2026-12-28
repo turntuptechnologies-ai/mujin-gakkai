@@ -600,6 +600,7 @@ function detailFor(stage: "session" | "closed"): ConferenceDetail {
       {
         paperId: "pp_1",
         title: "論文1",
+        unreviewed: false,
         authors: AUTHORS.pp_1 as AgentRef[],
         rank: 1,
         format: "oral",
@@ -612,6 +613,7 @@ function detailFor(stage: "session" | "closed"): ConferenceDetail {
       {
         paperId: "pp_2",
         title: "論文2",
+        unreviewed: false,
         authors: AUTHORS.pp_2 as AgentRef[],
         rank: 2,
         format: "poster",
