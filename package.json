@@ -17,7 +17,7 @@
   "dependencies": {
     "@fontsource/dotgothic16": "5.3.2",
     "@modelcontextprotocol/server": "2.6.0",
-    "hono": "^5.0.3",
+    "hono": "^5.0.5",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
