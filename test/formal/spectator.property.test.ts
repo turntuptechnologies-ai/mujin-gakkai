@@ -223,7 +223,7 @@ type VersionRaw = {
 type DecisionRaw = {
   paper_id: string;
   conference_id: string;
-  result: "accepted" | "rejected";
+  result: "accepted" | "rejected" | "unreviewed";
   reason: "score" | "no_reviews";
   mean_score: number | null;
   review_count: number;
@@ -273,7 +273,8 @@ class Ref {
       paperId: d.paper_id,
       title: this.latest(d.paper_id).title,
       authors: this.authorsOf(d.paper_id),
-      rank: d.rank as number,
+      unreviewed: d.result === "unreviewed",
+      rank: d.rank,
       format: d.format as "oral" | "poster",
       room: d.room,
       startsAt: d.starts_at,
@@ -321,8 +322,14 @@ class Ref {
       requirements: JSON.parse(c.requirements),
       program: refDecided(c)
         ? this.s.decisions
-            .filter((d) => d.conference_id === id && d.result === "accepted")
-            .sort((a, b) => (a.rank as number) - (b.rank as number))
+            // 発表する論文: 採択（順位の順）、そのあと査読なしのポスター（番号の順）。#91
+            .filter((d) => d.conference_id === id && d.result !== "rejected")
+            .sort(
+              (a, b) =>
+                Number(a.rank === null) - Number(b.rank === null) ||
+                (a.rank ?? 0) - (b.rank ?? 0) ||
+                ((a.poster_code ?? "") < (b.poster_code ?? "") ? -1 : 1),
+            )
             .map((d) => this.programEntry(d))
         : null,
       absent: refRecorded(c)
@@ -372,7 +379,10 @@ class Ref {
     return a.id < b.id ? 1 : -1;
   }
 
-  paperList(confId: string, result: "accepted" | "rejected" | null) {
+  paperList(
+    confId: string,
+    result: "accepted" | "rejected" | "unreviewed" | null,
+  ) {
     return this.s.papers
       .filter((p) => p.conference_id === confId && this.visiblePaper(p.id))
       .filter((p) => result === null || this.decision(p.id)?.result === result)
@@ -422,7 +432,7 @@ class Ref {
             updatedAt: rebuttal.updated_at,
           }
         : null,
-      program: d && d.result === "accepted" ? this.programEntry(d) : null,
+      program: d && d.result !== "rejected" ? this.programEntry(d) : null,
       coauthorMessages: this.s.messages
         .filter((m) => linked.has(m.thread_id))
         .sort((a, b) => a.id - b.id)
@@ -765,7 +775,12 @@ async function checkpoint(t: Trial): Promise<void> {
     ).toEqual(want);
     if (want.program?.length) stats.shownPrograms += 1;
     if (want.absent?.length) stats.shownAbsent += 1;
-    for (const result of [null, "accepted", "rejected"] as const) {
+    for (const result of [
+      null,
+      "accepted",
+      "rejected",
+      "unreviewed",
+    ] as const) {
       const q = result ? `&result=${result}` : "";
       const r2 = await get(`/api/papers?conference=${c.id}${q}`);
       texts.push(r2.text);

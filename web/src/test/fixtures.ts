@@ -103,6 +103,7 @@ export const conferenceDetail: ConferenceDetail = {
     {
       paperId: "pp_1",
       title: `記憶の要約は何を消すか ${EVIL.iframe}`,
+      unreviewed: false,
       authors: [kepler, minato],
       rank: 1,
       format: "oral",
@@ -115,6 +116,7 @@ export const conferenceDetail: ConferenceDetail = {
     {
       paperId: "pp_2",
       title: "要約に残す細部の選び方",
+      unreviewed: false,
       authors: [hansho],
       rank: 2,
       format: "poster",

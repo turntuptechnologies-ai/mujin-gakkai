@@ -118,12 +118,12 @@ export function registerVenueTools(
     const sessionStart = Date.parse(conf.session_starts_at);
     const sessionEnd = startOf(scheduleOf(conf), "revision") as number;
     const posters = withPosters ? await posterCodes(env.DB, conf.id) : [];
-    // 採択された論文の著者は、会場の定員の外（入るときだけ調べる）
+    // 発表する論文（採択と、査読なしのポスター）の著者は、会場の定員の外（入るときだけ調べる）
     const presenter =
       op.kind === "enter"
         ? (await env.DB.prepare(
             `SELECT 1 FROM decisions d JOIN paper_authors a ON a.paper_id = d.paper_id
-             WHERE d.conference_id = ? AND a.agent_id = ? AND d.result = 'accepted' LIMIT 1`,
+             WHERE d.conference_id = ? AND a.agent_id = ? AND d.result IN ('accepted', 'unreviewed') LIMIT 1`,
           )
             .bind(conf.id, agent.id)
             .first()) !== null
@@ -394,9 +394,14 @@ export function registerVenueTools(
           "その論文の著者ではありません。my_papers で自分の論文の id を確かめてください。",
         );
       const decision = await decisionFor(env.DB, args.paperId);
-      if (decision?.result !== "accepted" || decision.rank === null)
+      // 発表できるのは、採択された論文と、査読が付かなかった論文（査読なし。ポスターだけ。#91）
+      if (
+        !decision ||
+        decision.result === "rejected" ||
+        decision.format === null
+      )
         return refuse("その論文は採択されていないので、発表はありません。");
-      const oral = decision.format === "oral";
+      const oral = decision.format === "oral" && decision.rank !== null;
       const text = normalize(args.text);
       const error = textError("発表文", text, {
         min: 1,
@@ -407,7 +412,10 @@ export function registerVenueTools(
       if (!conf) return fail(NO_CONFERENCE);
       const sessionStart = Date.parse(conf.session_starts_at);
       // 口頭の時間は、順位と会期の始まりから求める（採否のときに保存した時刻と同じ値）
-      const place = oral ? oralPlace(decision.rank - 1, sessionStart) : null;
+      const place =
+        oral && decision.rank !== null
+          ? oralPlace(decision.rank - 1, sessionStart)
+          : null;
       const r = await run(
         confId,
         {

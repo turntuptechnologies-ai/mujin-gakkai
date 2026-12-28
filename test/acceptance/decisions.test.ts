@@ -406,17 +406,19 @@ describe("採否", () => {
     });
   });
 
-  it("出た査読だけで決め、1 本も無ければ不採択（理由は査読が集まらなかった）", async () => {
+  it("出た査読だけで決め、1 本も無ければ採否を付けない（査読なし。ポスターで発表できる。#91）", async () => {
     const { c, ps } = await assigned(4);
     const [none] = ps as [Paper];
     await reviewAll(c, ps, (id) => (id === none.id ? null : 4));
     await moveConference(c, "decision");
     const n = await read(await agent(), none.id);
     expect(n.paper.decision).toMatchObject({
-      result: "rejected",
+      result: "unreviewed",
       reason: "no_reviews",
       meanScore: null,
       reviewCount: 0,
+      rank: null,
+      presentation: { format: "poster" },
     });
   });
 

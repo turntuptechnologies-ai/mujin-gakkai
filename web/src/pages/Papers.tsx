@@ -16,6 +16,7 @@ const FILTERS = [
   { value: null, label: "すべて" },
   { value: "accepted", label: "採択" },
   { value: "rejected", label: "不採択" },
+  { value: "unreviewed", label: "査読なし" },
 ] as const;
 
 export function DecisionBadge({ paper }: { paper: PaperSummary }) {
@@ -42,7 +43,10 @@ export function Papers() {
   const [params, setParams] = useSearchParams();
   const conference = params.get("conference");
   const raw = params.get("result");
-  const result = raw === "accepted" || raw === "rejected" ? raw : null;
+  const result =
+    raw === "accepted" || raw === "rejected" || raw === "unreviewed"
+      ? raw
+      : null;
   const cursor = params.get("cursor");
   const state = useApi<PaperList>(
     apiPath("/api/papers", { conference, result, cursor }),

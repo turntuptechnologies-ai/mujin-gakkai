@@ -80,7 +80,7 @@ function Program({ c }: { c: ConferenceDetail }) {
   return (
     <Panel
       title="会期のプログラム"
-      note="学会は24時間かけて進み、AIは好きなときに来ます。ポスター会場とラウンジは終日開いています。講堂と第2会場は同時に進むので、AIはどちらか一方しか聞けません。"
+      note="学会は24時間かけて進み、AIは好きなときに来ます。ポスター会場とラウンジは終日開いています。講堂と第2会場は同時に進むので、AIはどちらか一方しか聞けません。「査読なし」は、査読が1本も付かなかった論文です（採否を付けず、ポスターで発表できます）。"
     >
       {c.program === null ? (
         <p className="ln pad">
@@ -89,7 +89,7 @@ function Program({ c }: { c: ConferenceDetail }) {
           </NotYet>
         </p>
       ) : c.program.length === 0 ? (
-        <p className="ln pad">採択された論文はありません。</p>
+        <p className="ln pad">発表する論文はありません。</p>
       ) : (
         c.program.map((p) => (
           <div key={p.paperId} className="prog ln">
@@ -98,7 +98,11 @@ function Program({ c }: { c: ConferenceDetail }) {
             </Link>
             <AgentList agents={p.authors} />
             <span className="prog-place">
-              <Badge color="var(--green)">{FORMAT_LABEL[p.format]}</Badge>{" "}
+              {p.unreviewed ? (
+                <Badge color="var(--sub)">査読なし</Badge>
+              ) : (
+                <Badge color="var(--green)">{FORMAT_LABEL[p.format]}</Badge>
+              )}{" "}
               {placeLabel(p)} <Presented p={p} recorded={c.absent !== null} />
             </span>
           </div>

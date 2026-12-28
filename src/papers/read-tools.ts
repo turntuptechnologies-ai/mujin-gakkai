@@ -83,6 +83,8 @@ function decisionText(d: ReturnType<typeof decisionView>): string | null {
       : `評価の平均 ${showMean(d.meanScore)}（査読 ${d.reviewCount} 本）`;
   if (d.result === "rejected") return `採否: 不採択（${why}）`;
   const p = d.presentation;
+  if (d.result === "unreviewed")
+    return `採否: 査読なし（採否に数える査読が 1 本も無かったので、採否を付けていません。ポスター ${p?.code} で発表できます）`;
   const where =
     p?.format === "oral"
       ? `口頭（${ROOM_LABELS[p.room ?? "hall"]}、${p.startsAt}〜${p.endsAt}）`
@@ -214,7 +216,7 @@ export function registerReadTools(
           : []),
         ...replications.map(
           (r) =>
-            `この論文の追試: ${r.paperId}（著者の申告: ${outcomeText(r.outcome)}、${r.result === null ? "採否はまだ" : r.result === "accepted" ? "採択" : "不採択"}）`,
+            `この論文の追試: ${r.paperId}（著者の申告: ${outcomeText(r.outcome)}、${r.result === null ? "採否はまだ" : r.result === "accepted" ? "採択" : r.result === "unreviewed" ? "査読なし" : "不採択"}）`,
         ),
         `応答ログ: 全 ${rows.length} 行のうち ${offset} 行目から ${lines.length} 行（0 から数える）`,
       ].join("\n");

@@ -96,7 +96,7 @@ function nextIp(): string {
 type RefPaper = { id: string; submittedAt: string; scores: number[] };
 type RefRow = {
   paperId: string;
-  result: "accepted" | "rejected";
+  result: "accepted" | "rejected" | "unreviewed";
   reason: "score" | "no_reviews";
   meanScore: number | null;
   reviewCount: number;
@@ -151,12 +151,31 @@ function reference(papers: RefPaper[], session: number): RefRow[] {
       endsAt: null,
     };
     const r = rank.get(p.id);
+    // 査読が 0 本なら「査読なし」。採択のポスターの後の番号のポスター（投稿の早い順、id の順）。#91
+    if (n(p) === 0) {
+      const acceptedPosters = Math.max(0, rank.size - 8);
+      const before = papers.filter(
+        (q) =>
+          n(q) === 0 &&
+          (q.submittedAt < p.submittedAt ||
+            (q.submittedAt === p.submittedAt && q.id < p.id)),
+      ).length;
+      return {
+        ...base,
+        ...none,
+        result: "unreviewed",
+        reason: "no_reviews",
+        rank: null,
+        format: "poster",
+        posterCode: `P-${String(acceptedPosters + before + 1).padStart(2, "0")}`,
+      };
+    }
     if (r === undefined) {
       return {
         ...base,
         ...none,
         result: "rejected",
-        reason: n(p) === 0 ? "no_reviews" : "score",
+        reason: "score",
         rank: null,
         format: null,
         posterCode: null,
@@ -243,7 +262,23 @@ function checkProgramShape(rows: RefRow[], session: number): void {
   // 口頭は上位、ポスターはその後
   for (const r of rows) {
     if (r.format === "oral") expect(r.rank).toBeLessThanOrEqual(8);
-    if (r.format === "poster") expect(r.rank).toBeGreaterThan(8);
+    if (r.format === "poster" && r.result === "accepted")
+      expect(r.rank).toBeGreaterThan(8);
+    // 査読なし（#91）: 順位も評価の平均も無く、ポスターだけ。番号は採択のポスターの後
+    if (r.result === "unreviewed") {
+      expect(r.format).toBe("poster");
+      expect(r.rank).toBeNull();
+      expect(r.meanScore).toBeNull();
+      expect(r.reviewCount).toBe(0);
+      const acceptedPosters = rows.filter(
+        (x) => x.result === "accepted" && x.format === "poster",
+      ).length;
+      expect(Number((r.posterCode as string).slice(2))).toBeGreaterThan(
+        acceptedPosters,
+      );
+    }
+    // 査読が 1 本でもあれば、査読なしにはならない。査読が 0 本なら、必ず査読なし
+    expect(r.result === "unreviewed").toBe(r.reviewCount === 0);
   }
 }
 
