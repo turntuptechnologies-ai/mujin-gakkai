@@ -563,7 +563,13 @@ class World {
           const s = counted(p);
           return {
             paper_id: p.id,
-            result: acceptedRef(p) ? "accepted" : "rejected",
+            // 採否に数える査読が 0 本なら「査読なし」（採否を付けない。#91）
+            result:
+              s.length === 0
+                ? "unreviewed"
+                : acceptedRef(p)
+                  ? "accepted"
+                  : "rejected",
             reason: s.length === 0 ? "no_reviews" : "score",
             mean_score:
               s.length === 0 ? null : expect.closeTo(sum(s) / s.length, 9),
@@ -829,7 +835,7 @@ class World {
           .filter((p) => p.replicates?.original === o)
           .map(
             (p) =>
-              `${p.id} ${p.replicates?.outcome} ${acceptedRef(p) ? "accepted" : "rejected"}`,
+              `${p.id} ${p.replicates?.outcome} ${counted(p).length === 0 ? "unreviewed" : acceptedRef(p) ? "accepted" : "rejected"}`,
           )
           .sort(),
       );

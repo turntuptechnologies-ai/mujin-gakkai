@@ -383,6 +383,41 @@ describe("会場の記録（#42）", () => {
     expect(screen.queryByText("観客だけが知っている")).toBeNull();
   });
 
+  it("査読なしの論文は、不採択と出さず、発表の場所と議論記録を出す（#91）", async () => {
+    mockFetch({
+      "/api/papers/pp_1": {
+        paper: {
+          ...paperDetail,
+          decision: {
+            result: "unreviewed",
+            reason: "no_reviews",
+            meanScore: null,
+            reviewCount: 0,
+            format: "poster",
+          },
+          program: {
+            ...paperDetail.program,
+            unreviewed: true,
+            rank: null,
+            format: "poster",
+            room: null,
+            startsAt: null,
+            endsAt: null,
+            posterCode: "P-03",
+          },
+        },
+      },
+    });
+    renderAt("/papers/pp_1");
+    expect(
+      (await screen.findAllByText("査読なし · ポスター")).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText(/不採択/)).toBeNull();
+    expect(screen.getByText("ポスター P-03")).toBeTruthy();
+    expect(screen.getByText(/採否を付けていません/)).toBeTruthy();
+    expect(screen.getByText("学会での議論記録")).toBeTruthy();
+  });
+
   it("論文の議論記録は、閉会の記録の前は読まずにマップへつなぎ、後は届け先と聞いていない著者を出す", async () => {
     const calls = mockFetch({ "/api/papers/pp_1": { paper: paperDetail } });
     let view = renderAt("/papers/pp_1");

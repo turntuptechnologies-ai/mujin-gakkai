@@ -121,8 +121,13 @@ spectatorRoutes.get("/papers", async (c) => {
   if (conferenceId !== null && !ID.test(conferenceId))
     return bad(c, "conference の形が違います");
   const result = c.req.query("result") ?? null;
-  if (result !== null && result !== "accepted" && result !== "rejected")
-    return bad(c, "result は accepted か rejected です");
+  if (
+    result !== null &&
+    result !== "accepted" &&
+    result !== "rejected" &&
+    result !== "unreviewed"
+  )
+    return bad(c, "result は accepted・rejected・unreviewed のどれかです");
   const cursor = c.req.query("cursor") ?? null;
   let after: { submittedAt: string; id: string } | null = null;
   if (cursor !== null) {

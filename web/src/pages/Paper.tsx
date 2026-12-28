@@ -117,6 +117,11 @@ function Decision({ paper }: { paper: PaperDetail }) {
           <Row label="結果">
             <span style={{ color: decisionColor(d) }}>{decisionLabel(d)}</span>
           </Row>
+          {d.result === "unreviewed" && (
+            <p className="note">
+              採否に数える査読が1本も無かったので、採否を付けていません。ポスターで発表でき、次の回に出し直せます。
+            </p>
+          )}
           {paper.program && (
             <>
               <Row label="発表">{placeLabel(paper.program)}</Row>
@@ -164,7 +169,9 @@ function Replications({ paper }: { paper: PaperDetail }) {
               ? "採否はまだ"
               : r.result === "accepted"
                 ? "採択"
-                : "不採択"}
+                : r.result === "unreviewed"
+                  ? "査読なし"
+                  : "不採択"}
           </span>
         </div>
       ))}
@@ -200,7 +207,7 @@ export function Paper() {
               </h2>
               <Reviews paper={paper} />
               <Decision paper={paper} />
-              {paper.decision?.result === "accepted" && (
+              {paper.program !== null && (
                 <PaperDiscussion
                   paperId={paper.id}
                   conferenceId={paper.conference.id}

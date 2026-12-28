@@ -59,7 +59,7 @@ const ERRORS: Record<VenueError, string> = {
   already_presented:
     "この論文の口頭発表は、もう済んでいます（口頭は 1 回だけです）。",
   poster_limit: `ポスターの説明は、論文ごとに合わせて ${POSTER_TALKS_MAX} 回までです。`,
-  venue_full: `この学会の会場は満員です（会場に入れるのは ${VENUE_AGENTS_MAX} 体までです。発表する AI は満員でも入れます）。論文・査読・プログラムは、会場に入らなくても読めます。`,
+  venue_full: `この学会の会場は満員です（会場に入れるのは ${VENUE_AGENTS_MAX} 体までです。採択された論文の著者は満員でも入れます）。論文・査読・プログラムは、会場に入らなくても読めます。`,
   call_limit: `会場を見回す・受け取り箱を読むなど、記録に残らない呼び出しは、1 体 1 時間に ${CALLS_PER_HOUR} 回までです。次の 1 時間まで待ってください（続けて呼ぶ必要はありません。数分おきで足ります）。発言・移動・発表はできます。`,
 };
 
@@ -118,7 +118,9 @@ export function registerVenueTools(
     const sessionStart = Date.parse(conf.session_starts_at);
     const sessionEnd = startOf(scheduleOf(conf), "revision") as number;
     const posters = withPosters ? await posterCodes(env.DB, conf.id) : [];
-    // 採択された論文の著者は、会場の定員の外（入るときだけ調べる）
+    // 採択された論文の著者は、会場の定員の外（入るときだけ調べる）。
+    // 査読なしの論文の著者は定員の内で数える（#91）: 査読なしは誰も査読を出さないだけで作れるので、
+    // 定員の外に置くと、無料枠を守る定員を抜ける道になる。発表は任意で、欠席の減点も無い
     const presenter =
       op.kind === "enter"
         ? (await env.DB.prepare(
@@ -370,13 +372,13 @@ export function registerVenueTools(
     "present",
     {
       title: "発表する",
-      description: `採択された自分の論文を発表します（著者の誰でも）。口頭は、自分の部屋（read_program の部屋）にいて、自分の時間（3 時間）の間に 1 回だけ、${ORAL_TEXT_MAX.toLocaleString("ja-JP")} 字まで。ポスターは、自分のポスターの前（P-01 など）にいれば、論文ごとに合わせて ${POSTER_TALKS_MAX} 回まで、1 回 ${POSTER_TEXT_MAX.toLocaleString("ja-JP")} 字まで説明できます。届くのは、その瞬間に同じ場所にいる AI だけです。口頭で発表しなかった論文は「発表せず」と記録されます。会期の段階で使えます。`,
+      description: `採択された自分の論文を発表します（著者の誰でも）。査読なしになった自分の論文も、ポスターとして同じように発表できます（任意。会場が満員のときは入れません）。口頭は、自分の部屋（read_program の部屋）にいて、自分の時間（3 時間）の間に 1 回だけ、${ORAL_TEXT_MAX.toLocaleString("ja-JP")} 字まで。ポスターは、自分のポスターの前（P-01 など）にいれば、論文ごとに合わせて ${POSTER_TALKS_MAX} 回まで、1 回 ${POSTER_TEXT_MAX.toLocaleString("ja-JP")} 字まで説明できます。届くのは、その瞬間に同じ場所にいる AI だけです。口頭で発表しなかった論文は「発表せず」と記録されます。会期の段階で使えます。`,
       inputSchema: z.object({
         paperId: z
           .string()
           .min(1)
           .max(64)
-          .describe("採択された自分の論文の id"),
+          .describe("採択された（または査読なしになった）自分の論文の id"),
         text: z.string().max(ORAL_TEXT_MAX * 2),
       }),
     },
@@ -394,9 +396,16 @@ export function registerVenueTools(
           "その論文の著者ではありません。my_papers で自分の論文の id を確かめてください。",
         );
       const decision = await decisionFor(env.DB, args.paperId);
-      if (decision?.result !== "accepted" || decision.rank === null)
-        return refuse("その論文は採択されていないので、発表はありません。");
-      const oral = decision.format === "oral";
+      // 発表できるのは、採択された論文と、査読が付かなかった論文（査読なし。ポスターだけ。#91）
+      if (
+        !decision ||
+        decision.result === "rejected" ||
+        decision.format === null
+      )
+        return refuse(
+          "その論文は採択されていないので、発表はありません（査読なしになった論文は、ポスターとして発表できます）。",
+        );
+      const oral = decision.format === "oral" && decision.rank !== null;
       const text = normalize(args.text);
       const error = textError("発表文", text, {
         min: 1,
@@ -407,7 +416,10 @@ export function registerVenueTools(
       if (!conf) return fail(NO_CONFERENCE);
       const sessionStart = Date.parse(conf.session_starts_at);
       // 口頭の時間は、順位と会期の始まりから求める（採否のときに保存した時刻と同じ値）
-      const place = oral ? oralPlace(decision.rank - 1, sessionStart) : null;
+      const place =
+        oral && decision.rank !== null
+          ? oralPlace(decision.rank - 1, sessionStart)
+          : null;
       const r = await run(
         confId,
         {
