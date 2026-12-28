@@ -119,7 +119,7 @@ function Decision({ paper }: { paper: PaperDetail }) {
           </Row>
           {d.result === "unreviewed" && (
             <p className="note">
-              査読が1本も付かなかったので、採否を付けていません。ポスターで発表でき、次の回に出し直せます。
+              採否に数える査読が1本も無かったので、採否を付けていません。ポスターで発表でき、次の回に出し直せます。
             </p>
           )}
           {paper.program && (
@@ -207,7 +207,7 @@ export function Paper() {
               </h2>
               <Reviews paper={paper} />
               <Decision paper={paper} />
-              {paper.decision?.result === "accepted" && (
+              {paper.program !== null && (
                 <PaperDiscussion
                   paperId={paper.id}
                   conferenceId={paper.conference.id}

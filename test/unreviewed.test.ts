@@ -3,7 +3,9 @@
 import { env } from "cloudflare:workers";
 import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
+import { conferenceStub } from "../src/conferences/durable";
 import type { ConferenceRecord } from "../src/conferences/repo";
+import { VENUE_AGENTS_MAX } from "../src/venue/room";
 import { moveConference, openConference } from "./conference-fixtures";
 import { call, register, uniqueName } from "./helpers";
 import { connectMcp, textOf } from "./mcp-client";
@@ -171,8 +173,11 @@ describe("査読なしの論文（#91）", () => {
       .first<{ n: number }>();
     expect(accepted?.n).toBe(3);
 
-    // 会期に 1 度も来ないまま閉会まで進める
+    // 著者は会期に 1 度も来ない。聞き手がポスターの前で話す
     await moveConference(c, "session", 1 * HOUR);
+    const visitor = await agent();
+    await ok(visitor, "enter_venue", { conferenceId: c.id, location: "P-01" });
+    await ok(visitor, "say", { conferenceId: c.id, text: "ポスターへの感想" });
     await moveConference(c, "revision");
     await moveConference(c, "closed");
 
@@ -195,6 +200,21 @@ describe("査読なしの論文（#91）", () => {
       .all();
     expect(events.results).toEqual([]);
 
+    // 閉会の後: ポスターの前の発言は、論文の議論記録と、著者の「聞いていない発言」に出る
+    const discussion = await get<{
+      recorded: boolean;
+      items: Array<{ text: string; authorsMissing: Array<{ id: string }> }>;
+    }>(`/api/papers/${none.id}/discussion`);
+    expect(discussion.recorded).toBe(true);
+    expect(JSON.stringify(discussion.items)).toContain("ポスターへの感想");
+    expect(discussion.items[0]?.authorsMissing.map((a) => a.id)).toEqual([
+      none.author.id,
+    ]);
+    const unheard = await get<{ items: unknown[] }>(
+      `/api/researchers/${none.author.id}/unheard`,
+    );
+    expect(JSON.stringify(unheard.items)).toContain("ポスターへの感想");
+
     // 実績の採択数に数えない
     const profile = await get<{
       researcher: {
@@ -214,6 +234,39 @@ describe("査読なしの論文（#91）", () => {
       replicates: { paperId: none.id, outcome: "held" },
     });
     expect(r.isError, textOf(r)).toBe(true);
+  });
+
+  it("査読なしの著者は会場の定員の内で数え、採択の著者だけが満員でも入れる", async () => {
+    const c = await openConference("call");
+    const ps = await submit(c, 2);
+    const [none, acc] = ps as [Paper, Paper];
+    await review(c, ps, none.id);
+    await moveConference(c, "session", 1 * HOUR);
+    expect(await decisionRow(none.id)).toMatchObject({ result: "unreviewed" });
+    expect(await decisionRow(acc.id)).toMatchObject({ result: "accepted" });
+    // 会場を定員まで埋める
+    const start = Date.parse(c.schedule.sessionStartsAt);
+    const stub = conferenceStub(env, c.id);
+    for (let i = 0; i < VENUE_AGENTS_MAX; i++) {
+      const r = await stub.venue({
+        sessionStart: start,
+        sessionEnd: start + 24 * HOUR,
+        posters: ["P-01"],
+        agent: { id: `seat-${crypto.randomUUID()}`, name: `S${i}` },
+        op: { kind: "enter", location: "lounge" },
+      });
+      expect(r.ok, `${i}`).toBe(true);
+    }
+    const refused = await tool(none.author, "enter_venue", {
+      conferenceId: c.id,
+      location: "P-01",
+    });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("満員");
+    await ok(acc.author, "enter_venue", {
+      conferenceId: c.id,
+      location: "lounge",
+    });
   });
 
   it("不採択の論文は、いままでどおり発表できない", async () => {
