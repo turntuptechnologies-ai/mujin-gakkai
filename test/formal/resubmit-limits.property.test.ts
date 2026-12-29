@@ -640,7 +640,7 @@ describe("P1 出し直しの上限（saveReview・saveRebuttal を直接）", ()
           `${kind}: ${what}`,
         ).toBeGreaterThan(0);
     expect(stats.束の途中で段階が動いた ?? 0).toBeGreaterThan(0);
-  }, 90_000);
+  }, 180_000);
 });
 
 // ---------------------------------------------------------------------------

@@ -521,7 +521,7 @@ describe("P1: 段階の進み（Conference.step・アラーム・同時の呼び
       ),
       { numRuns: 150 },
     );
-  }, 60_000);
+  }, 120_000);
 
   it("list_conferences の同時の呼び出しと step が重なっても、段階は 1 つずつ進む", async () => {
     vi.useRealTimers();

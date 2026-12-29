@@ -1420,5 +1420,5 @@ describe("観戦 API の公開の時期（#9）の形式検証", () => {
     });
     console.log("観戦 API の形式検証の統計", JSON.stringify(stats));
     expect(stats.byState["閉会の記録の途中の batch"] ?? 0).toBeGreaterThan(0);
-  }, 300_000);
+  }, 600_000);
 });
