@@ -34,7 +34,10 @@ export type SaveProgress = { utterance: number; presence: number };
  * （主キーは学会と通し番号で、同じ行は書き足さない）。印は全部を移し終えてから付ける。
  * progress を渡すと、移し終えた通し番号を覚えて、やり直しでは続きから送る（#51。途中で D1 の枠が尽きた
  * とき、済んだ分を送り直すと、そのたびに読み取りの枠を使うため）。控えは通し番号で持つ
- * （何番目の batch かで持つと、途中で発言が非表示にされて長さが変わったときに、区切りがずれるため）
+ * （何番目の batch かで持つと、途中で発言が非表示にされて長さが変わったときに、区切りがずれるため）。
+ * pause を渡すと、batch を 1 つ送って控えを覚えるたびに尋ね、true なら残りを送らずに false を返す
+ * （#80。呼ぶ側が 1 回の処理の長さを抑え、続きを次の回に回すため。1 回の呼び出しで必ず 1 つは送るので、
+ * 呼び続ければ終わる）。全部を移し終えて印を付けたら true
  */
 export async function saveVenueRecord(
   db: D1Database,
@@ -44,8 +47,9 @@ export async function saveVenueRecord(
   progress?: {
     done: SaveProgress;
     save: (done: SaveProgress) => Promise<void>;
+    pause?: () => boolean;
   },
-): Promise<void> {
+): Promise<boolean> {
   const done = { ...(progress?.done ?? { utterance: 0, presence: 0 }) };
   // 文と、その文までで移し終わる通し番号
   const statements: Array<{
@@ -133,9 +137,12 @@ export async function saveVenueRecord(
     await db.batch(part.map((x) => x.statement));
     for (const x of part) Object.assign(done, x.reach);
     // 最後の batch（印を含む）の後は、もう覚えなくてよい
-    if (i + BATCH_STATEMENTS < statements.length)
+    if (i + BATCH_STATEMENTS < statements.length) {
       await progress?.save({ ...done });
+      if (progress?.pause?.()) return false;
+    }
   }
+  return true;
 }
 
 /** 学会のポスターの番号（採否で決まったもの） */
