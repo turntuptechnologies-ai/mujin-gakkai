@@ -5,6 +5,7 @@ import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
   conferenceStub,
+  RETRY_MS,
   SAVE_BUDGET_MS,
   SAVE_CONTINUE_MS,
 } from "../src/conferences/durable";
@@ -24,6 +25,16 @@ const count = async (table: "utterances" | "presence_events", id: string) =>
       .bind(id)
       .first<{ n: number }>()
   )?.n;
+
+/** 失敗したら true（誤りは、ここで受け取る） */
+const fails = async (fn: () => Promise<unknown>) => {
+  try {
+    await fn();
+    return false;
+  } catch {
+    return true;
+  }
+};
 
 describe("閉会の移し替えの区切り（#80）", () => {
   it("saveVenueRecord は、pause が true なら batch を 1 つ送った所で止まり、呼び続ければ終わる", async () => {
@@ -175,6 +186,99 @@ describe("閉会の移し替えの区切り（#80）", () => {
     expect(s.retry).toBeUndefined();
     expect(s.alarm as number).toBeGreaterThan(Date.now() + 60_000);
     expect(row?.next_step_at).toBe(new Date(s.alarm as number).toISOString());
+  });
+
+  it("失敗の後の区切りは、やり直しの控えを消してすぐ後に続け、区切りの後の失敗は、また間隔を空ける", async () => {
+    const c = await openConference("session");
+    const { body } = await register({ name: uniqueName("Cut") });
+    const agentId = (body.agent as { id: string }).id;
+    const stub = conferenceStub(env, c.id);
+    await runInDurableObject(stub, (instance, state) => {
+      const sql = state.storage.sql;
+      ensureVenueSchema(sql);
+      for (let i = 0; i < SAYS; i++)
+        sql.exec(
+          "INSERT INTO venue_log (at, agent_id, kind, location, text, recipients) VALUES (?, ?, 'say', 'lounge', ?, '[]')",
+          new Date().toISOString(),
+          agentId,
+          "x".repeat(49_000),
+        );
+      instance.saveBudgetMs = 0;
+    });
+    const state = () =>
+      runInDurableObject(stub, async (_i, s) => ({
+        alarm: (await s.storage.getAlarm()) as number,
+        retry: await s.storage.get<{ failures: number; at: number }>("retry"),
+      }));
+    // 発言を D1 に書けなくする
+    const trigger = `ct_fail_${c.number}`;
+    const block = () =>
+      env.DB.prepare(
+        `CREATE TRIGGER ${trigger} BEFORE INSERT ON utterances
+         WHEN NEW.conference_id = '${c.id}' BEGIN SELECT RAISE(ABORT, 'わざと失敗'); END`,
+      ).run();
+    const unblock = () => env.DB.prepare(`DROP TRIGGER ${trigger}`).run();
+
+    // 1 回目は失敗: やり直しの控えと、間隔を空けたアラーム
+    await block();
+    expect(await fails(() => moveConference(c, "revision"))).toBe(true);
+    let s = await state();
+    expect(s.retry?.failures).toBe(1);
+    expect(s.alarm).toBeGreaterThan(Date.now() + RETRY_MS - 5000);
+    expect(await count("utterances", c.id)).toBe(0);
+    // 間隔の途中の拾い直しは、何もしない
+    await unblock();
+    expect(await stub.pickUp(c.id)).toBe(s.retry?.at);
+    expect(await count("utterances", c.id)).toBe(0);
+
+    // アラームの回は進み、区切る: 控えは消え、続きはすぐ後
+    await stub.step(c.id);
+    s = await state();
+    expect(s.retry).toBeUndefined();
+    expect(s.alarm).toBeLessThan(Date.now() + SAVE_CONTINUE_MS + 1);
+    expect(await count("utterances", c.id)).toBe(20);
+
+    // 区切りの後で失敗: 1 回目の失敗として、また間隔を空ける。済んだ分は残る
+    await block();
+    expect(await fails(() => stub.step(c.id))).toBe(true);
+    s = await state();
+    expect(s.retry?.failures).toBe(1);
+    expect(s.alarm).toBeGreaterThan(Date.now() + RETRY_MS - 5000);
+    expect(await count("utterances", c.id)).toBe(20);
+    await unblock();
+
+    // 直れば、続きから最後まで終わる
+    for (let i = 0; i < 5; i++) await stub.step(c.id);
+    expect((await findConference(env.DB, c.id))?.prepared_stage).toBe(
+      "revision",
+    );
+    expect(await count("utterances", c.id)).toBe(SAYS);
+    expect((await state()).retry).toBeUndefined();
+  });
+
+  it("時間が残っていれば、区切らずに 1 回で終える", async () => {
+    const c = await openConference("session");
+    const { body } = await register({ name: uniqueName("Cut") });
+    const agentId = (body.agent as { id: string }).id;
+    const stub = conferenceStub(env, c.id);
+    await runInDurableObject(stub, (instance, state) => {
+      const sql = state.storage.sql;
+      ensureVenueSchema(sql);
+      for (let i = 0; i < SAYS; i++)
+        sql.exec(
+          "INSERT INTO venue_log (at, agent_id, kind, location, text, recipients) VALUES (?, ?, 'say', 'lounge', ?, '[]')",
+          new Date().toISOString(),
+          agentId,
+          "x".repeat(49_000),
+        );
+      // 既定の時間のまま
+      expect(instance.saveBudgetMs).toBe(SAVE_BUDGET_MS);
+    });
+    await moveConference(c, "revision");
+    expect((await findConference(env.DB, c.id))?.prepared_stage).toBe(
+      "revision",
+    );
+    expect(await count("utterances", c.id)).toBe(SAYS);
   });
 
   it("区切った後の続きは、道具や観戦 API からの拾い直しでも進む", async () => {

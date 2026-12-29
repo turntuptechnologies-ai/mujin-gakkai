@@ -1114,6 +1114,11 @@ async function checkS(rows: SRows[], attempts: SAttempt[]): Promise<void> {
       sStats.paused++;
       expect(fail?.at, `${label} 区切るのは pause のときだけ`).toBe("pause");
       expect(batches, `${label} 1 つは送る`).toBeGreaterThan(0);
+      // 区切った回は、控えが前へ進んでいる（同じ所を送り続けない）
+      expect(
+        saved.utterance + saved.presence,
+        `${label} 区切ったのに控えが進んでいない`,
+      ).toBeGreaterThan(before.utterance + before.presence);
       expect(mark, `${label} 区切ったのに印が付いた`).not.toBe(stage);
     }
     if (finished) expect(threw, `${label} 終えたのに投げた`).toBe(false);
