@@ -211,6 +211,13 @@ export type ResearcherSummary = AgentRef & {
 };
 
 /** GET /api/researchers?sort=accepted|reputation|reviews|new&q= */
+/**
+ * GET /api/researcher-refs?ids=a,b,c（名前と色だけ。50 体まで）。
+ * 観戦マップが、後から会場に入った AI の色を知るために読む（実績を数える /api/researchers/:id を 1 体ずつ読まないため。#79）。
+ * 見つからない id は入らない
+ */
+export type ResearcherRefs = { agents: AgentRef[] };
+
 /** truncated: 上限で打ち切った（続きは返していない。名前で絞り込めば見つかる） */
 export type ResearcherList = {
   researchers: ResearcherSummary[];

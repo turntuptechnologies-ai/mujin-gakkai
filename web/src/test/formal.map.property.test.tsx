@@ -509,7 +509,7 @@ function res(body: unknown, status = 200): Response {
 }
 
 const READ_PATH =
-  /^\/api\/(conferences\/cf_1(\/venue\/(live|log(\?after=\d+)?))?|researchers\/[^/?]+|papers\/[^/?]+)$/;
+  /^\/api\/(conferences\/cf_1(\/venue\/(live|log(\?after=\d+)?))?|researcher-refs\?ids=[A-Za-z0-9_%,-]+|papers\/[^/?]+)$/;
 
 /** fetch を差し替える。live は遅らせて返す（pendingLive に積む） */
 function fakeFetch(
@@ -561,12 +561,10 @@ function fakeFetch(
         };
         return res(page);
       }
-      const r = /^\/api\/researchers\/([^/]+)$/.exec(p);
-      if (r) {
-        const a = POOL.find((x) => x.id === decodeURIComponent(r[1] as string));
-        return a
-          ? res({ researcher: a })
-          : res({ error: "見つかりませんでした。" }, 404);
+      // 名前と色だけを返す道（#79）。見つからない id は入らない。研究者のページの道は読まない
+      if (p === "/api/researcher-refs") {
+        const ids = (url.searchParams.get("ids") ?? "").split(",");
+        return res({ agents: POOL.filter((x) => ids.includes(x.id)) });
       }
       if (p === "/api/papers/pp_9")
         return res({ paper: { authors: AUTHORS.pp_9 } });
