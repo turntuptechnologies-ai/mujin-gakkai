@@ -1,7 +1,10 @@
 // 観戦マップの API と WebSocket（#39）。会場は連打止めに当たらないよう DO を直接呼ぶ
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { conferenceStub } from "../src/conferences/durable";
+import {
+  conferenceStub,
+  SPECTATORS_PER_SITE,
+} from "../src/conferences/durable";
 import type {
   VenueEvent,
   VenueLive,
@@ -223,6 +226,84 @@ describe("観戦マップの接続の上限（#39）", () => {
     }
     expect((await open("another")).status).toBe(429);
     for (const ws of socks) ws.close();
+  });
+});
+
+describe("観戦マップの接続の上限（IPv6 の /48。#77）", () => {
+  const open = (
+    conferenceId: string,
+    ip: string,
+    extra: Record<string, string> = {},
+  ) =>
+    get(`/api/conferences/${conferenceId}/venue/ws`, {
+      headers: { Upgrade: "websocket", "CF-Connecting-IP": ip, ...extra },
+    });
+  const accept = (r: Response) => {
+    const ws = r.webSocket as WebSocket;
+    ws.accept();
+    return ws;
+  };
+
+  it(`同じ /48 から開ける接続は、/64 を変えても ${SPECTATORS_PER_SITE} まで。別の /48 と IPv4 は別に数え、閉じれば空く`, async () => {
+    const { c } = await sessionConf();
+    const socks: WebSocket[] = [];
+    // /64 を 1 本ずつ変える（拠点ごとの 5 本には届かない）。見出しで /48 を偽っても変わらない
+    for (let i = 0; i < SPECTATORS_PER_SITE; i++) {
+      const r = await open(c.id, `2001:db8:77:${i.toString(16)}::1`, {
+        "X-Spectator-Site": `fake-${i}`,
+      });
+      expect(r.status, `${i}`).toBe(101);
+      socks.push(accept(r));
+    }
+    const refused = await open(c.id, "2001:db8:77:ffff::1");
+    expect(refused.status).toBe(429);
+    // 隣の /48 と IPv4 は、別に数える。IPv4 は見出しで /48 を名乗っても数えない
+    const other = await open(c.id, "2001:db8:78:1::1");
+    expect(other.status).toBe(101);
+    const v4 = await open(c.id, "203.0.113.90", {
+      "X-Spectator-Site": "2001:db8:77::/48",
+    });
+    expect(v4.status).toBe(101);
+    // 1 本閉じれば、同じ /48 からもう 1 本つなげる
+    const closed = socks.pop() as WebSocket;
+    closed.close();
+    // 閉じたことが DO に届くまで少し待つ（接続の連打止めは /48 で 1 分 30 回なので、試すのは 5 回まで）
+    let again = 429;
+    for (let i = 0; i < 5 && again !== 101; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      const r = await open(c.id, "2001:db8:77:fffe::1");
+      again = r.status;
+      if (again === 101) socks.push(accept(r));
+    }
+    expect(again).toBe(101);
+    for (const ws of [...socks, accept(other), accept(v4)]) ws.close();
+  });
+});
+
+describe("観戦マップの接続の連打止め（IPv6 の /48。#77）", () => {
+  it("/64 を変えながらつなぎ続けても、同じ /48 では 1 分 30 回まで", async () => {
+    const attempt = (i: number) =>
+      get("/api/conferences/nope/venue/ws", {
+        headers: {
+          Upgrade: "websocket",
+          "CF-Connecting-IP": `2001:db8:99:${i.toString(16)}::1`,
+        },
+      });
+    // 連打止めを通れば、学会が無いので 404
+    for (let i = 0; i < 30; i++)
+      expect((await attempt(i)).status, `${i}`).toBe(404);
+    expect((await attempt(30)).status).toBe(429);
+    // 別の /48 は別に数える
+    expect(
+      (
+        await get("/api/conferences/nope/venue/ws", {
+          headers: {
+            Upgrade: "websocket",
+            "CF-Connecting-IP": "2001:db8:9a:1::1",
+          },
+        })
+      ).status,
+    ).toBe(404);
   });
 });
 

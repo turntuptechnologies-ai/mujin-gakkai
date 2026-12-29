@@ -2,7 +2,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FOLD } from "../src/agents/confusables";
-import { clientKey } from "../src/agents/routes";
+import { clientKey, clientSite } from "../src/agents/routes";
 import { nameKey } from "../src/agents/rules";
 import {
   call,
@@ -232,6 +232,15 @@ describe("連打の制限で数える接続元", () => {
     expect(clientKey("::1")).toBe("0:0:0:0::/64");
     expect(clientKey(undefined)).toBe("unknown");
     expect(clientKey("::ffff:1.2.3.4")).toBe("1.2.3.4");
+    // さらに広い /48（IPv6 だけ。#77）
+    expect(clientSite("2001:db8:1:2:aaaa::1")).toBe("2001:db8:1::/48");
+    expect(clientSite("2001:0db8:0001:ffff:ffff:ffff:ffff:ffff")).toBe(
+      "2001:db8:1::/48",
+    );
+    expect(clientSite("2001:db8::1")).toBe("2001:db8:0::/48");
+    expect(clientSite("203.0.113.7")).toBeNull();
+    expect(clientSite("::ffff:1.2.3.4")).toBeNull();
+    expect(clientSite(undefined)).toBeNull();
     expect(clientKey("::FFFF:5.6.7.8")).toBe("5.6.7.8");
   });
 

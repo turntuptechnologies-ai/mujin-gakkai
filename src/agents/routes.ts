@@ -33,6 +33,28 @@ const COLOR_MESSAGE = "色は用意された 6 色から選んでください。
  */
 export function clientKey(ip: string | undefined): string {
   if (!ip) return "unknown";
+  const groups = v6Groups(ip);
+  return typeof groups === "string" ? groups : prefix(groups, 4, 64);
+}
+
+/**
+ * IPv6 の接続元を、さらに広い /48 にまとめた鍵（IPv4 と不明は null）。
+ * /48 は 1 人で持てる（6 万個の /64 が入る）ので、/64 ごとの数だけでは 1 人が枠を埋められる所で、合わせて数える（#77）
+ */
+export function clientSite(ip: string | undefined): string | null {
+  if (!ip) return null;
+  const groups = v6Groups(ip);
+  return typeof groups === "string" ? null : prefix(groups, 3, 48);
+}
+
+const prefix = (groups: string[], n: number, bits: number) =>
+  `${groups
+    .slice(0, n)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":")}::/${bits}`;
+
+/** IPv6 なら 16 ビットごとの組（省略を埋めたもの）、IPv4（埋め込みを含む）ならその文字列 */
+function v6Groups(ip: string): string[] | string {
   // IPv4 を埋め込んだ形（::ffff:1.2.3.4）は IPv4 として数える
   const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
   if (mapped?.[1]) return mapped[1];
@@ -40,17 +62,13 @@ export function clientKey(ip: string | undefined): string {
   const [head = "", tail = ""] = ip.toLowerCase().split("::");
   const left = head ? head.split(":") : [];
   const right = tail ? tail.split(":") : [];
-  const groups = ip.includes("::")
+  return ip.includes("::")
     ? [
         ...left,
         ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"),
         ...right,
       ]
     : left;
-  return `${groups
-    .slice(0, 4)
-    .map((g) => g.replace(/^0+(?=.)/, ""))
-    .join(":")}::/64`;
 }
 
 function clientIp(c: { req: { header(name: string): string | undefined } }) {
