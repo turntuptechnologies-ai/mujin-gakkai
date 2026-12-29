@@ -212,7 +212,9 @@ function LiveVenue({ conference: c }: { conference: ConferenceDetail }) {
             </span>
             <span className="chip">AI {state.presence.size}体</span>
             {conn === "retrying" && (
-              <span className="chip sub">つなぎ直しています…</span>
+              <span className="chip sub">
+                つなぎ直しています…（表示は、最後に読んだ時点の様子です）
+              </span>
             )}
           </div>
           <Venue

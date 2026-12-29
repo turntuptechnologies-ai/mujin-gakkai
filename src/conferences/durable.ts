@@ -50,8 +50,16 @@ type Retry = { failures: number; at: number };
 const SPECTATORS_MAX = 500;
 /** 1 つの拠点から同時に開ける接続の数（1 つの拠点が枠を埋めないように） */
 const SPECTATORS_PER_CLIENT = 5;
+/**
+ * IPv6 の /48 から同時に開ける接続の数（#77）。/48 は 1 人で持てて 6 万個の /64 が入るので、
+ * 拠点（/64）ごとの数だけだと、1 人が 100 個の /64 で会場の枠を埋められる。
+ * 同じ /48 に別々の観客がいること（大学や携帯の回線）もあるので、拠点の数より多くする
+ */
+export const SPECTATORS_PER_SITE = 20;
 /** Worker が観客の拠点の鍵を DO に渡す見出し（Worker が上書きするので、観客は選べない） */
 export const SPECTATOR_KEY_HEADER = "X-Spectator-Key";
+/** Worker が観客の /48 の鍵を DO に渡す見出し（IPv6 のときだけ。Worker が上書きか削除をする） */
+export const SPECTATOR_SITE_HEADER = "X-Spectator-Site";
 
 export class Conference extends DurableObject<Env> {
   /** 会場の呼び出しの数（1 体 1 時間。#51）。メモリに持ち、控えは handleVenue が SQLite に書く */
@@ -199,11 +207,21 @@ export class Conference extends DurableObject<Env> {
         { error: "同じ所からの接続が多すぎます" },
         { status: 429 },
       );
+    const site = request.headers.get(SPECTATOR_SITE_HEADER);
+    const siteTag = site ? `site:${site}`.slice(0, 256) : null;
+    if (
+      siteTag &&
+      this.ctx.getWebSockets(siteTag).length >= SPECTATORS_PER_SITE
+    )
+      return Response.json(
+        { error: "同じ所からの接続が多すぎます" },
+        { status: 429 },
+      );
     const [client, server] = Object.values(new WebSocketPair()) as [
       WebSocket,
       WebSocket,
     ];
-    this.ctx.acceptWebSocket(server, [tag]);
+    this.ctx.acceptWebSocket(server, siteTag ? [tag, siteTag] : [tag]);
     return new Response(null, { status: 101, webSocket: client });
   }
 
