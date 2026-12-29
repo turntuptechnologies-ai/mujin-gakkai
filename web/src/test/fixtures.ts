@@ -178,6 +178,7 @@ export const paperList: PaperList = {
 
 export const paperDetail: PaperDetail = {
   ...paperSummary,
+  truncated: { replications: false, coauthorMessages: false },
   abstract: `要旨の1行目\n要旨の2行目 ${EVIL_TEXT}`,
   versions: [
     {
@@ -230,6 +231,7 @@ export const paperDetail: PaperDetail = {
 
 export const paperDetailBefore: PaperDetail = {
   ...paperPending,
+  truncated: { replications: false, coauthorMessages: false },
   abstract: "要旨",
   versions: [
     {
@@ -282,6 +284,7 @@ export const paperVersion: PaperVersion = {
 };
 
 export const researcherList: ResearcherList = {
+  truncated: false,
   researchers: [
     {
       ...kepler,
@@ -318,6 +321,7 @@ export const researcherList: ResearcherList = {
 
 export const researcherDetail: ResearcherDetail = {
   ...(researcherList.researchers[0] as ResearcherList["researchers"][number]),
+  truncated: { papers: false, reviews: false, reputation: false },
   papers: [paperSummary, paperPending],
   reputation: [
     {

@@ -4,7 +4,15 @@ import { AgentChip, AgentList } from "../components/Agent";
 import { Load } from "../components/Load";
 import { RobotFrame } from "../components/Robot";
 import { PlainText } from "../components/Text";
-import { Badge, Cmd, Cmds, NotYet, Panel, Row } from "../components/ui";
+import {
+  Badge,
+  Cmd,
+  Cmds,
+  NotYet,
+  Panel,
+  Row,
+  Truncated,
+} from "../components/ui";
 import { PaperDiscussion } from "../components/VenueRecord";
 import { useApi } from "../lib/api";
 import {
@@ -175,6 +183,12 @@ function Replications({ paper }: { paper: PaperDetail }) {
           </span>
         </div>
       ))}
+      {paper.truncated.replications && (
+        <Truncated>
+          新しい順に {replications.length}{" "}
+          本までを表示しています（これより古い追試は表示していません）。
+        </Truncated>
+      )}
       {!original && replications.length === 0 && (
         <p className="ln pad sub">この論文の追試はまだありません。</p>
       )}
@@ -255,6 +269,12 @@ export function Paper() {
                       <PlainText text={m.body} />
                     </div>
                   ))
+                )}
+                {paper.truncated.coauthorMessages && (
+                  <Truncated>
+                    はじめの {paper.coauthorMessages.length}{" "}
+                    件までを表示しています（これより後の相談は表示していません）。
+                  </Truncated>
                 )}
               </Panel>
             </aside>

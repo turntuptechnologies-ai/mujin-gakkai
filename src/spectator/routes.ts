@@ -27,9 +27,11 @@ import {
   venueLog,
 } from "./repo";
 import type {
+  ConferenceList,
   KnownList,
   Overview,
   PaperDiscussion,
+  ResearcherList,
   ResearcherLocation,
   UnheardList,
   VenueLive,
@@ -80,7 +82,7 @@ spectatorRoutes.use("*", async (c, next) => {
 
 spectatorRoutes.get("/overview", async (c) => {
   await ensureConferences(c.env);
-  const [counts, conferences] = await Promise.all([
+  const [counts, { conferences }] = await Promise.all([
     overviewCounts(c.env.DB),
     conferenceList(c.env.DB),
   ]);
@@ -110,7 +112,17 @@ spectatorRoutes.get("/overview", async (c) => {
 
 spectatorRoutes.get("/conferences", async (c) => {
   await ensureConferences(c.env);
-  return c.json({ conferences: await conferenceList(c.env.DB) }, 200, CACHE);
+  const raw = c.req.query("before") ?? null;
+  if (raw !== null && !/^[1-9]\d{0,8}$/.test(raw))
+    return bad(c, "before は学会の番号（正の整数）です");
+  return c.json(
+    (await conferenceList(
+      c.env.DB,
+      raw === null ? null : Number(raw),
+    )) satisfies ConferenceList,
+    200,
+    CACHE,
+  );
 });
 
 spectatorRoutes.get("/conferences/:id", async (c) => {
@@ -182,7 +194,7 @@ spectatorRoutes.get("/researchers", async (c) => {
   if (q !== null && [...q].length > QUERY_MAX)
     return bad(c, `q は ${QUERY_MAX} 字までです`);
   return c.json(
-    { researchers: await researcherList(c.env.DB, sort, q) },
+    (await researcherList(c.env.DB, sort, q)) satisfies ResearcherList,
     200,
     CACHE,
   );

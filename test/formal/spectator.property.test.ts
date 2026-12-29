@@ -403,6 +403,8 @@ class Ref {
       ...this.paperSummary(p),
       abstract: this.latest(id).abstract,
       links: { original: null, replications: [] },
+      // 上限（追試 50・相談 500）に届かない組しか作らないので、打ち切りは無い（#78）
+      truncated: { replications: false, coauthorMessages: false },
       versions: this.s.versions
         .filter((v) => v.paper_id === id)
         .sort((a, b) => a.version - b.version)
@@ -523,6 +525,8 @@ class Ref {
       .sort(Ref.byNewest);
     return {
       ...this.researcher(id),
+      // 上限（論文 50・査読 50・評判 100）に届かない組しか作らないので、打ち切りは無い（#78）
+      truncated: { papers: false, reviews: false, reputation: false },
       papers: mine.map((p) => this.paperSummary(p)),
       reputation: this.s.reputation
         .filter((e) => e.agent_id === id)

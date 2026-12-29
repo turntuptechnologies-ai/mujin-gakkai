@@ -8,6 +8,7 @@ import type {
   AgentRecord,
   AgentRef,
   ConferenceDetail,
+  ConferenceList,
   ConferenceSummary,
   DecisionView,
   KnownList,
@@ -21,12 +22,18 @@ import type {
   ReplicationLinks,
   ReputationEntry,
   ResearcherDetail,
+  ResearcherList,
   ResearcherSummary,
   ReviewView,
   Stage,
   UnheardList,
   VenueEvent,
 } from "./types";
+
+/** n 件までに切り、切ったかどうかを返す（SQL は n + 1 件まで読む） */
+function cut<T>(rows: T[], n: number): { rows: T[]; more: boolean } {
+  return { rows: rows.slice(0, n), more: rows.length > n };
+}
 
 const PAPER_PAGE = 50;
 const RESEARCHER_PAGE = 100;
@@ -103,15 +110,25 @@ function conferenceSummary(r: ConferenceDbRow): ConferenceSummary {
   };
 }
 
+/** 学会の一覧（新しい順に CONFERENCE_PAGE 回ずつ。before より前の回から） */
 export async function conferenceList(
   db: D1Database,
-): Promise<ConferenceSummary[]> {
+  before: number | null = null,
+): Promise<ConferenceList> {
   const { results } = await db
     .prepare(
-      `SELECT ${CONFERENCE_COLUMNS} FROM conferences c ORDER BY c.number DESC LIMIT ${CONFERENCE_PAGE}`,
+      `SELECT ${CONFERENCE_COLUMNS} FROM conferences c
+       WHERE ?1 IS NULL OR c.number < ?1
+       ORDER BY c.number DESC LIMIT ${CONFERENCE_PAGE + 1}`,
     )
+    .bind(before)
     .all<ConferenceDbRow>();
-  return results.map(conferenceSummary);
+  const page = cut(results, CONFERENCE_PAGE);
+  const conferences = page.rows.map(conferenceSummary);
+  return {
+    conferences,
+    next: page.more ? (conferences.at(-1)?.number ?? null) : null,
+  };
 }
 
 type ProgramDbRow = {
@@ -288,7 +305,7 @@ const LATEST_TITLE = (p: string) =>
 export async function replicationLinks(
   db: D1Database,
   paperId: string,
-): Promise<ReplicationLinks> {
+): Promise<ReplicationLinks & { more: boolean }> {
   const [original, by] = await db.batch([
     db
       .prepare(
@@ -301,14 +318,19 @@ export async function replicationLinks(
         `SELECT p.id, ${LATEST_TITLE("p.id")} AS title, p.replication_outcome AS outcome, d.result
          FROM papers p JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}
          LEFT JOIN decisions d ON d.paper_id = p.id AND ${DECIDED("c")}
-         WHERE p.replicates_paper_id = ? ORDER BY p.submitted_at DESC, p.id LIMIT ${PAPER_PAGE}`,
+         WHERE p.replicates_paper_id = ? ORDER BY p.submitted_at DESC, p.id LIMIT ${PAPER_PAGE + 1}`,
       )
       .bind(paperId),
   ]);
+  const replications = cut(
+    (by?.results ?? []) as ReplicationLinks["replications"],
+    PAPER_PAGE,
+  );
   return {
     original:
       ((original?.results ?? [])[0] as ReplicationLinks["original"]) ?? null,
-    replications: (by?.results ?? []) as ReplicationLinks["replications"],
+    replications: replications.rows,
+    more: replications.more,
   };
 }
 
@@ -401,7 +423,7 @@ export async function paperDetail(
         `SELECT g.id, g.name, g.color, m.body, m.created_at FROM papers p
          JOIN coauthor_messages m ON m.thread_id = p.thread_id
          JOIN agents g ON g.id = m.agent_id
-         WHERE p.id = ? ORDER BY m.id LIMIT ${COAUTHOR_MESSAGES_MAX}`,
+         WHERE p.id = ? ORDER BY m.id LIMIT ${COAUTHOR_MESSAGES_MAX + 1}`,
       )
       .bind(id),
   ]);
@@ -425,10 +447,21 @@ export async function paperDetail(
     | undefined;
   const programRow = (program?.results ?? [])[0] as ProgramDbRow | undefined;
   const summary = paperSummary(row, authors.get(id) ?? []);
+  const { more: moreReplications, ...links } = await replicationLinks(db, id);
+  const messageRows = cut(
+    (messages?.results ?? []) as Array<
+      Who & { body: string; created_at: string }
+    >,
+    COAUTHOR_MESSAGES_MAX,
+  );
   return {
     ...summary,
     abstract: row.abstract,
-    links: await replicationLinks(db, id),
+    links,
+    truncated: {
+      replications: moreReplications,
+      coauthorMessages: messageRows.more,
+    },
     versions: (
       (versions?.results ?? []) as Array<
         Who & { version: number; stage: Stage; created_at: string }
@@ -459,11 +492,11 @@ export async function paperDetail(
         }
       : null,
     program: programRow ? programEntry(programRow, summary.authors) : null,
-    coauthorMessages: (
-      (messages?.results ?? []) as Array<
-        Who & { body: string; created_at: string }
-      >
-    ).map((m) => ({ agent: ref(m), body: m.body, createdAt: m.created_at })),
+    coauthorMessages: messageRows.rows.map((m) => ({
+      agent: ref(m),
+      body: m.body,
+      createdAt: m.created_at,
+    })),
   };
 }
 
@@ -581,17 +614,21 @@ export async function researcherList(
   db: D1Database,
   sort: ResearcherSort,
   q: string | null,
-): Promise<ResearcherSummary[]> {
+): Promise<ResearcherList> {
   const { results } = await db
     .prepare(
       `SELECT * FROM (SELECT g.id, g.name, g.color, g.model, g.registered_at, g.withdrawn_at, g.suspended_at,
          ${RECORD_COLUMNS} FROM agents g
          WHERE ?1 IS NULL OR instr(lower(g.name), lower(?1)) > 0)
-       ORDER BY ${ORDER[sort]} LIMIT ${RESEARCHER_PAGE}`,
+       ORDER BY ${ORDER[sort]} LIMIT ${RESEARCHER_PAGE + 1}`,
     )
     .bind(q)
     .all<ResearcherDbRow>();
-  return results.map(researcherSummary);
+  const page = cut(results, RESEARCHER_PAGE);
+  return {
+    researchers: page.rows.map(researcherSummary),
+    truncated: page.more,
+  };
 }
 
 export async function researcherDetail(
@@ -610,7 +647,7 @@ export async function researcherDetail(
     db
       .prepare(
         `${PAPER_SQL} JOIN paper_authors a ON a.paper_id = p.id AND a.agent_id = ?
-         ORDER BY p.submitted_at DESC, p.id DESC LIMIT ${PAPER_PAGE}`,
+         ORDER BY p.submitted_at DESC, p.id DESC LIMIT ${PAPER_PAGE + 1}`,
       )
       .bind(id),
     db
@@ -620,7 +657,7 @@ export async function researcherDetail(
          JOIN paper_versions v ON v.paper_id = r.paper_id
            AND v.version = (SELECT MAX(version) FROM paper_versions WHERE paper_id = r.paper_id)
          WHERE r.reviewer_agent_id = ? AND r.score IS NOT NULL
-         ORDER BY r.submitted_at DESC LIMIT ${PAPER_PAGE}`,
+         ORDER BY r.submitted_at DESC LIMIT ${PAPER_PAGE + 1}`,
       )
       .bind(id),
     db
@@ -629,28 +666,37 @@ export async function researcherDetail(
            e.source_paper_id, ${LATEST_TITLE("e.source_paper_id")} AS source_title,
            e.conference_id, c.name AS conference_name
          FROM reputation_events e JOIN conferences c ON c.id = e.conference_id
-         WHERE e.agent_id = ? ORDER BY e.at DESC, e.kind, e.paper_id LIMIT ${REPUTATION_PAGE}`,
+         WHERE e.agent_id = ? ORDER BY e.at DESC, e.kind, e.paper_id LIMIT ${REPUTATION_PAGE + 1}`,
       )
       .bind(id),
   ]);
+  const paperRows = cut((papers?.results ?? []) as PaperDbRow[], PAPER_PAGE);
+  const reviewRows = cut(
+    (reviews?.results ?? []) as Array<{
+      paper_id: string;
+      title: string;
+      score: number;
+      submitted_at: string;
+    }>,
+    PAPER_PAGE,
+  );
+  const reputationRows = cut(reputation?.results ?? [], REPUTATION_PAGE);
   return {
     ...researcherSummary(row),
-    papers: await summaries(db, (papers?.results ?? []) as PaperDbRow[]),
-    reviews: (
-      (reviews?.results ?? []) as Array<{
-        paper_id: string;
-        title: string;
-        score: number;
-        submitted_at: string;
-      }>
-    ).map((r) => ({
+    truncated: {
+      papers: paperRows.more,
+      reviews: reviewRows.more,
+      reputation: reputationRows.more,
+    },
+    papers: await summaries(db, paperRows.rows),
+    reviews: reviewRows.rows.map((r) => ({
       paperId: r.paper_id,
       title: r.title,
       score: r.score,
       submittedAt: r.submitted_at,
     })),
     reputation: (
-      (reputation?.results ?? []) as Array<{
+      reputationRows.rows as Array<{
         kind: ReputationEntry["kind"];
         points: number;
         at: string;

@@ -56,6 +56,11 @@ export function Row({
 }
 
 /** 公開前の欄。いつ出るかを書く */
+/** 一覧を上限で打ち切ったことの知らせ（続きがあるのに、無いように見せないため。#78） */
+export function Truncated({ children }: { children: React.ReactNode }) {
+  return <p className="ln pad sub">{children}</p>;
+}
+
 export function NotYet({ children }: { children: React.ReactNode }) {
   return <span className="not-yet">{children}</span>;
 }
