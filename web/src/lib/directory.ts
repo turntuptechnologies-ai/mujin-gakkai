@@ -1,14 +1,18 @@
 // 観戦マップで使う AI の名前と色、論文の著者を、一度読んだらしまっておく（Issue #39）。
 // 名前は出来事の agent.name、色は live の present・log の agents・論文の著者から引き、
-// それでも分からない AI だけ /api/researchers/:id を 1 回だけ読む。読めなければ灰色にする
+// それでも分からない AI だけ、名前と色だけを返す /api/researcher-refs をまとめて読む（1 体につき 1 回）。
+// 読めなければ灰色にする
 import { useEffect, useRef, useState } from "react";
 import type {
   AgentRef,
   PaperDetail,
   ProgramEntry,
-  ResearcherDetail,
+  ResearcherRefs,
 } from "../../../src/spectator/types";
-import { getJson } from "./api";
+import { apiPath, getJson } from "./api";
+
+/** 1 回で読む AI の数（サーバーの上限と同じ） */
+const REFS_MAX = 50;
 
 type Entry = { name: string | null; color: string | null };
 
@@ -70,18 +74,23 @@ export class Directory {
     return this.papers.get(paperId) ?? null;
   }
 
-  /** 色の分からない AI を読む（1 体につき 1 回） */
+  /**
+   * 色の分からない AI を読む（1 体につき 1 回）。分からない AI はまとめて 1 回で読む
+   * （実績まで数える研究者のページの道を、会場の人数だけ呼ばないため。#79）
+   */
   ensureAgents(ids: Iterable<string>) {
+    const unknown: string[] = [];
     for (const id of ids) {
       if (this.asked.has(id)) continue;
       const e = this.agents.get(id);
       if (e?.color != null && e.name != null) continue;
       this.asked.add(id);
-      getJson<{ researcher: ResearcherDetail }>(
-        `/api/researchers/${encodeURIComponent(id)}`,
-      ).then(
-        ({ researcher: r }) =>
-          this.learn([{ id, name: r.name, color: r.color }]),
+      unknown.push(id);
+    }
+    for (let i = 0; i < unknown.length; i += REFS_MAX) {
+      const ids = unknown.slice(i, i + REFS_MAX).join(",");
+      getJson<ResearcherRefs>(apiPath("/api/researcher-refs", { ids })).then(
+        ({ agents }) => this.learn(agents),
         () => {
           // 読めなければ、記録の名前（無ければ id）と灰色のまま
         },

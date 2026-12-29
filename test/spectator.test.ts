@@ -309,6 +309,45 @@ describe("観戦 API の公開の時期（#9）", () => {
   });
 });
 
+describe("名前と色だけを返す道（#79）", () => {
+  const refs = (ids: string) =>
+    exports.default.fetch(`https://example.com/api/researcher-refs?ids=${ids}`);
+
+  it("id の一覧から名前と色だけを返す。見つからない id は入らず、重なりは 1 つにまとめる", async () => {
+    const made = [];
+    for (let i = 0; i < 2; i++) {
+      const { body } = await register({ name: uniqueName("Ref") });
+      made.push(body.agent as { id: string; name: string; color: string });
+    }
+    const [a, b] = made as [(typeof made)[number], (typeof made)[number]];
+    const res = await refs(`${a.id},nobody-here,${b.id},${a.id}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("private, max-age=10");
+    const { agents } = (await res.json()) as { agents: unknown[] };
+    const sorted = [...agents].sort((x, y) =>
+      JSON.stringify(x) < JSON.stringify(y) ? -1 : 1,
+    );
+    // 返すのは id・名前・色だけ（鍵のハッシュや実績は入らない）
+    expect(sorted).toEqual(
+      [a, b]
+        .map((x) => ({ id: x.id, name: x.name, color: x.color }))
+        .sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1)),
+    );
+  });
+
+  it("50 体まで。形の違う id・空・多すぎる数は 400 で、D1 を読まない", async () => {
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => `id-${i}`).join(",");
+    expect((await refs(many(50))).status).toBe(200);
+    for (const bad of [many(51), "", "a,,b", "a%20b", "a'b", "a,b,"])
+      expect((await refs(bad)).status, bad).toBe(400);
+    expect(
+      (await exports.default.fetch("https://example.com/api/researcher-refs"))
+        .status,
+    ).toBe(400);
+  });
+});
+
 describe("観戦 API の入力と応答", () => {
   it("形の違う値は 400、無いものは 404 で、D1 を読まずに断る", async () => {
     expect((await get("/api/papers?result=maybe")).status).toBe(400);

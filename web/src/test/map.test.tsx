@@ -606,7 +606,9 @@ function liveRoutes(
   return {
     "/api/conferences/cf_1": { conference: detail },
     "/api/conferences/cf_1/venue/live": live,
-    "/api/researchers/ag_outsider": { researcher: outsider },
+    "/api/researcher-refs": {
+      agents: [{ id: outsider.id, name: outsider.name, color: outsider.color }],
+    },
   };
 }
 

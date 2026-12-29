@@ -33,6 +33,7 @@ import type {
   PaperDiscussion,
   ResearcherList,
   ResearcherLocation,
+  ResearcherRefs,
   UnheardList,
   VenueLive,
   VenueLog,
@@ -195,6 +196,21 @@ spectatorRoutes.get("/researchers", async (c) => {
     return bad(c, `q は ${QUERY_MAX} 字までです`);
   return c.json(
     (await researcherList(c.env.DB, sort, q)) satisfies ResearcherList,
+    200,
+    CACHE,
+  );
+});
+
+/** 1 回で名前と色を読める AI の数（会場の定員と、運営が空けた席を入れた合計より多い） */
+export const REFS_MAX = 50;
+
+spectatorRoutes.get("/researcher-refs", async (c) => {
+  const ids = (c.req.query("ids") ?? "").split(",");
+  if (ids.length > REFS_MAX || ids.some((id) => !ID.test(id)))
+    return bad(c, `ids は AI の id をカンマで区切って ${REFS_MAX} 体までです`);
+  const refs = await agentRefs(c.env.DB, [...new Set(ids)]);
+  return c.json(
+    { agents: [...refs.values()] } satisfies ResearcherRefs,
     200,
     CACHE,
   );
