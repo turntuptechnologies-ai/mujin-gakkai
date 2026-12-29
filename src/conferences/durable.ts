@@ -42,6 +42,14 @@ import { nextStageOf, type Stage, stageStarts, startOf } from "./schedule";
 
 /** 段階を進めるのに失敗したとき、自分でやり直すまでの間（上限なくやり直す） */
 export const RETRY_MS = 60 * 1000;
+/**
+ * 閉会の移し替えに、1 回の処理（step）で使う時間（#80）。step は blockConcurrencyWhile の中で動き、
+ * 30 秒を超えると Durable Object が作り直される。これを過ぎたら、残りは次のアラームで続ける
+ * （batch を 1 つ送り終えるたびに確かめるので、最後の 1 つの分の余裕を見て短くしてある）
+ */
+export const SAVE_BUDGET_MS = 10 * 1000;
+/** 移し替えの続きを始めるまでの間（#80） */
+export const SAVE_CONTINUE_MS = 1000;
 /** やり直しの間隔の上限（失敗が続くと、ここまで延ばす） */
 export const RETRY_MAX_MS = 60 * 60 * 1000;
 type Retry = { failures: number; at: number };
@@ -310,8 +318,9 @@ export class Conference extends DurableObject<Env> {
     const schedule = scheduleOf(row);
     const now = Date.now();
     let stage: Stage = row.stage;
-    // 今の段階に入るときの処理が終わっていなければ、先に行う（前の回で失敗したとき）
-    if (row.prepared_stage !== stage) await this.prepare(row, stage);
+    // 今の段階に入るときの処理が終わっていなければ、先に行う（前の回で失敗したか、途中で区切ったとき）
+    if (row.prepared_stage !== stage && !(await this.prepare(row, stage)))
+      return this.continueSoon();
     for (let next = nextStageOf(stage); next; next = nextStageOf(stage)) {
       const start = startOf(schedule, next);
       if (start === null || start > now) break;
@@ -327,7 +336,7 @@ export class Conference extends DurableObject<Env> {
         continue;
       }
       stage = next;
-      await this.prepare(row, stage);
+      if (!(await this.prepare(row, stage))) return this.continueSoon();
     }
 
     const next = nextStageOf(stage);
@@ -338,20 +347,33 @@ export class Conference extends DurableObject<Env> {
   }
 
   /**
-   * 段階に入るときの処理。割り当ての段階では査読者を割り当て（#7）、採否の段階では採否と
+   * 段階に入るときの処理を途中で区切ったので、続きをすぐ後のアラームに回す（#80）。
+   * 次の段階へは進めない（prepared_stage の印が付くまで、次の回も同じ処理の続きから始まる）
+   */
+  private async continueSoon(): Promise<void> {
+    await this.ctx.storage.setAlarm(Date.now() + SAVE_CONTINUE_MS);
+  }
+
+  /** 閉会の移し替えに 1 回で使う時間。テストが短くする */
+  saveBudgetMs = SAVE_BUDGET_MS;
+
+  /**
+   * 段階に入るときの処理。終えたら true。途中で区切ったら false（閉会の移し替えだけ。#80）。
+   * 割り当ての段階では査読者を割り当て（#7）、採否の段階では採否と
    * プログラムを決め（#32）、改訂の段階（閉会）では会場を閉じて記録を D1 に移し（#8）、
    * 終了の段階では評判の増減を記録する（#11）。
    * 終えたら prepared_stage に印を付ける。割り当てが 1 行でもあれば書き足さない
    * （並べ方は毎回の乱数なので、やり直しで別の割り当てを重ねないため）
    */
-  private async prepare(row: ConferenceRow, stage: Stage): Promise<void> {
+  private async prepare(row: ConferenceRow, stage: Stage): Promise<boolean> {
     if (stage === "revision") {
       // 閉会: 会場を閉じ、記録を D1 に移す（#8）。閉じる印は移す前に付ける
       closeVenue(this.ctx.storage.sql);
       // 観客に閉会を知らせて接続を閉じる（閉じる印の後は出来事が増えない）
       this.broadcast({ type: "closed" });
       for (const ws of this.ctx.getWebSockets()) ws.close(1000, "閉会");
-      await saveVenueRecord(
+      const until = Date.now() + this.saveBudgetMs;
+      return saveVenueRecord(
         this.env.DB,
         row.id,
         exportVenue(this.ctx.storage.sql),
@@ -362,9 +384,9 @@ export class Conference extends DurableObject<Env> {
             presence: 0,
           },
           save: (done) => this.ctx.storage.put("saved", done),
+          pause: () => Date.now() >= until,
         },
       );
-      return;
     }
     if (stage === "decision") {
       // 採否とプログラム（#32）
@@ -373,22 +395,23 @@ export class Conference extends DurableObject<Env> {
         Date.parse(row.session_starts_at),
       );
       await saveDecisions(this.env.DB, row.id, rows, stage);
-      return;
+      return true;
     }
     if (stage === "closed") {
       const events = reputationEvents(
         await reputationInput(this.env.DB, row.id),
       );
       await saveReputation(this.env.DB, row.id, events, stage);
-      return;
+      return true;
     }
-    if (stage !== "checking") return;
+    if (stage !== "checking") return true;
     const papers = await shuffledPapers(
       newShuffleSalt(),
       await assignmentInput(this.env.DB, row.id),
     );
     const rows = assignReviewers(papers, requirementsOf(row).reviewsPerPaper);
     await saveAssignments(this.env.DB, row.id, rows, stage);
+    return true;
   }
 
   private async openNext(number: number, callOpensAt: number): Promise<void> {

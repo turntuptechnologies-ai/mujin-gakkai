@@ -30,7 +30,7 @@
 //    守っているコード: src/venue/room.ts の moveTo（`!me && !req.presenter`、席の数え方）、
 //    src/conferences/durable.ts の Conference.syncAgent（gone = 1、居場所を空にする）。
 //
-// S 移し替え: DO の SQLite（本物の venue_log）に発言と移動を入れ、exportVenue で読んで saveVenueRecord で D1 に移す。
+// S 移し替え（#80 で、時間を過ぎて区切る場合 pause を足した。区切った回は印を付けず、続きから終わる）: DO の SQLite（本物の venue_log）に発言と移動を入れ、exportVenue で読んで saveVenueRecord で D1 に移す。
 //    発言は 1〜49,000 バイトで、1 文（約 5 万バイト）と 1 batch（20 文）の区切りが何度も変わる量を含む。
 //    途中の試行は、k 回目の batch の前・後（D1 には書けたが応答が失われた）、k 回目の控えの前・後で投げて止め、
 //    止めるたびに発言の文章を短く・長く書き換える（運営の非表示。通し番号は変えない）。控えは、save が
@@ -956,9 +956,10 @@ type SRows =
 type SEdit = { pick: number; bytes: number; wide: boolean };
 type SFail = {
   /** batchBefore: 送る前に投げる。batchAfter: D1 には書けたが、応答が失われた。
-   *  saveBefore: 控える前に投げる。saveAfter: 控えた後に投げる */
-  at: "batchBefore" | "batchAfter" | "saveBefore" | "saveAfter";
-  /** 何回目（0 から）で投げるか */
+   *  saveBefore: 控える前に投げる。saveAfter: 控えた後に投げる。
+   *  pause: 投げずに、k 回目の batch の後から「区切る」と答える（#80。時間を過ぎたときと同じ） */
+  at: "batchBefore" | "batchAfter" | "saveBefore" | "saveAfter" | "pause";
+  /** 何回目（0 から）で投げるか（pause は、何回目の batch の後から区切るか） */
   k: number;
 };
 type SAttempt = { edits: SEdit[]; fail: SFail | null };
@@ -975,6 +976,7 @@ const sStats = {
   multiBatch: 0,
   maxBatches: 0,
   resumed: 0,
+  paused: 0,
 };
 let sAgent = "";
 
@@ -1062,8 +1064,11 @@ async function checkS(rows: SRows[], attempts: SAttempt[]): Promise<void> {
     const before = { ...saved };
     if (before.utterance > 0 || before.presence > 0) sStats.resumed++;
     let threw = false;
+    let finished = false;
     try {
-      await saveVenueRecord(db, c.id, exported, stage, {
+      finished = await saveVenueRecord(db, c.id, exported, stage, {
+        // batches は、送り終えた batch の数
+        pause: () => fail?.at === "pause" && batches > fail.k,
         done: before,
         save: async (p) => {
           const mine = saves++;
@@ -1104,8 +1109,18 @@ async function checkS(rows: SRows[], attempts: SAttempt[]): Promise<void> {
     const mark = (await findConference(env.DB, c.id))?.prepared_stage;
     // 印がこの試行のものなら、全部を移し終えている
     if (mark === stage) expect(got, `${label} 印が付いた`).toEqual(want);
-    if (!threw) expect(mark, `${label} 印が付く`).toBe(stage);
-    else if (fail?.at !== "batchAfter")
+    // 区切った回（#80）は、投げずに false を返し、印を付けない。区切るのは batch を 1 つ以上送った後だけ
+    if (!threw && !finished) {
+      sStats.paused++;
+      expect(fail?.at, `${label} 区切るのは pause のときだけ`).toBe("pause");
+      expect(batches, `${label} 1 つは送る`).toBeGreaterThan(0);
+      expect(mark, `${label} 区切ったのに印が付いた`).not.toBe(stage);
+    }
+    if (finished) expect(threw, `${label} 終えたのに投げた`).toBe(false);
+    if (!threw && finished) expect(mark, `${label} 印が付く`).toBe(stage);
+    else if (!threw) {
+      // 区切った。上で確かめた
+    } else if (fail?.at !== "batchAfter")
       expect(mark, `${label} 止まったのに印が付いた`).not.toBe(stage);
     if (fail === null) expect(got, `${label} 最後の試行`).toEqual(want);
   }
@@ -1156,6 +1171,8 @@ const sAttempt: fc.Arbitrary<SAttempt> = fc.record({
         "batchAfter" as const,
         "saveBefore" as const,
         "saveAfter" as const,
+        "pause" as const,
+        "pause" as const,
       ),
       k: fc.constantFrom(0, 0, 0, 1, 1, 2, 3),
     }),
@@ -1223,6 +1240,16 @@ describe("S: 閉会の移し替えのやり直し（#51）", () => {
               stopAt("batchBefore", 0),
             ],
           ],
+          // 時間を過ぎて区切る（#80）。batch 1 つごとに区切り、間で止まったり、書き換えたりしても終わる
+          [
+            [say(40, 24_990), { kind: "move", count: 900 }, say(30, 49_000)],
+            [
+              stopAt("pause", 0),
+              stopAt("pause", 0, rewrite(30, 1)),
+              stopAt("batchAfter", 0),
+              stopAt("pause", 1, rewrite(20, 49_000)),
+            ],
+          ],
           // 移動だけで 1 文を超える。発言は無い
           [
             [
@@ -1240,5 +1267,6 @@ describe("S: 閉会の移し替えのやり直し（#51）", () => {
     expect(sStats.multiBatch).toBeGreaterThan(0);
     expect(sStats.stopped).toBeGreaterThan(0);
     expect(sStats.resumed).toBeGreaterThan(0);
+    expect(sStats.paused).toBeGreaterThan(0);
   });
 });
