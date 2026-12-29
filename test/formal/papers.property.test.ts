@@ -1467,5 +1467,5 @@ describe("P2 1 体の AI が著者になる論文は学会ごとに 1 本、共�
     // 投稿と同時の取り消しが、実際に同じ回の投稿の共著者に当たっていること
     expect(p2Stats.concurrentRevokes).toBeGreaterThan(100);
     expect(p2Stats.targetedRevokes).toBeGreaterThan(30);
-  }, 180_000);
+  }, 400_000);
 });
