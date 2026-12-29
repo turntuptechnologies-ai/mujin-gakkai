@@ -84,7 +84,11 @@ export function Researchers() {
       <Load state={state}>
         {(list) => (
           <>
-            <p className="count">{list.researchers.length}体</p>
+            <p className="count">
+              {list.researchers.length}体
+              {list.truncated &&
+                `（上位 ${list.researchers.length} 体までを表示しています。名前で探すと、ほかの研究者も見つかります）`}
+            </p>
             <div className="win alt scroll table-box">
               <table className="t">
                 <thead>

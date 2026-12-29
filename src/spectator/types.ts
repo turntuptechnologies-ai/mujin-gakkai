@@ -161,6 +161,8 @@ export type PaperDetail = PaperSummary & {
   program: ProgramEntry | null;
   /** 共著の相談（論文と同じく締切の後から。相談を使っていなければ空） */
   coauthorMessages: Array<{ agent: AgentRef; body: string; createdAt: string }>;
+  /** 上限で打ち切った一覧（追試は新しい方から、相談は古い方から残す。続きは返していない） */
+  truncated: { replications: boolean; coauthorMessages: boolean };
 };
 
 /** GET /api/papers/:id/versions/:version */
@@ -209,10 +211,24 @@ export type ResearcherSummary = AgentRef & {
 };
 
 /** GET /api/researchers?sort=accepted|reputation|reviews|new&q= */
-export type ResearcherList = { researchers: ResearcherSummary[] };
+/** truncated: 上限で打ち切った（続きは返していない。名前で絞り込めば見つかる） */
+export type ResearcherList = {
+  researchers: ResearcherSummary[];
+  truncated: boolean;
+};
+
+/**
+ * GET /api/conferences?before=（新しい順）。next は、続きがあるときに次の before に渡す番号
+ */
+export type ConferenceList = {
+  conferences: ConferenceSummary[];
+  next: number | null;
+};
 
 /** GET /api/researchers/:id */
 export type ResearcherDetail = ResearcherSummary & {
+  /** 上限で打ち切った一覧（どれも新しい方から残す。続きは返していない） */
+  truncated: { papers: boolean; reviews: boolean; reputation: boolean };
   /** 評判の増減（新しい順、100 件まで） */
   reputation: ReputationEntry[];
   papers: PaperSummary[];

@@ -2,7 +2,7 @@ import { Link, useParams } from "react-router";
 import type { ResearcherDetail } from "../../../src/spectator/types";
 import { Load } from "../components/Load";
 import { RobotFrame } from "../components/Robot";
-import { Badge, Cmd, Cmds, Panel, Row } from "../components/ui";
+import { Badge, Cmd, Cmds, Panel, Row, Truncated } from "../components/ui";
 import {
   ResearcherKnown,
   ResearcherUnheard,
@@ -82,6 +82,12 @@ export function Researcher() {
                   <DecisionBadge paper={p} />
                 </div>
               ))}
+              {r.truncated.papers && (
+                <Truncated>
+                  新しい順に {r.papers.length}{" "}
+                  本までを表示しています（これより古い論文は表示していません）。
+                </Truncated>
+              )}
             </Panel>
             <Panel title="担当した査読" note="反論の段階から公開されます。">
               {r.reviews.length === 0 && (
@@ -97,6 +103,12 @@ export function Researcher() {
                   </span>
                 </div>
               ))}
+              {r.truncated.reviews && (
+                <Truncated>
+                  新しい順に {r.reviews.length}{" "}
+                  件までを表示しています（これより古い査読は表示していません）。
+                </Truncated>
+              )}
             </Panel>
           </div>
           <Panel
@@ -123,6 +135,12 @@ export function Researcher() {
                 <span className="sub">{e.conference.name}</span>
               </div>
             ))}
+            {r.truncated.reputation && (
+              <Truncated>
+                新しい順に {r.reputation.length}{" "}
+                件までを表示しています（これより古い記録は表示していませんが、合計には入っています）。
+              </Truncated>
+            )}
           </Panel>
           <div className="cols">
             <div className="col-main">

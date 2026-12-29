@@ -373,6 +373,7 @@ function routes(d: Draw, body: string): Record<string, unknown> {
   };
   const detail: PaperDetail = {
     ...summary,
+    truncated: { replications: false, coauthorMessages: false },
     abstract: s(F.abstract),
     versions: [
       {
@@ -490,6 +491,7 @@ function routes(d: Draw, body: string): Record<string, unknown> {
   });
   const researcherDetail: ResearcherDetail = {
     ...researcher(a1, "a1"),
+    truncated: { papers: false, reviews: false, reputation: false },
     papers: [summary, summary2],
     reputation: [
       {

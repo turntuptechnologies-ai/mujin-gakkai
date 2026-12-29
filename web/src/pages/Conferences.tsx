@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Link } from "react-router";
-import type { ConferenceSummary, Stage } from "../../../src/spectator/types";
+import { Link, useSearchParams } from "react-router";
+import type { ConferenceList, Stage } from "../../../src/spectator/types";
 import { Load } from "../components/Load";
-import { Badge, NotYet } from "../components/ui";
-import { useApi } from "../lib/api";
+import { Badge, Cmd, Cmds, NotYet } from "../components/ui";
+import { apiPath, useApi } from "../lib/api";
 import {
   conferenceName,
   fmtDate,
@@ -25,9 +25,11 @@ const FILTERS: Array<{
 ];
 
 export function Conferences() {
-  const state = useApi<{ conferences: ConferenceSummary[] }>(
-    "/api/conferences",
-  );
+  // 一覧は新しい順に 50 回ずつ。?before= で、その回より前を読む（#78）
+  const [params] = useSearchParams();
+  const raw = params.get("before");
+  const before = raw && /^[1-9]\d{0,8}$/.test(raw) ? raw : null;
+  const state = useApi<ConferenceList>(apiPath("/api/conferences", { before }));
   const [filter, setFilter] = useState("all");
   const match = FILTERS.find((f) => f.key === filter)?.match ?? (() => true);
   return (
@@ -53,66 +55,80 @@ export function Conferences() {
         ))}
       </fieldset>
       <Load state={state}>
-        {({ conferences: list }) => {
+        {({ conferences: list, next }) => {
           const rows = list.filter((c) => match(c.stage));
           return (
-            <div className="win alt scroll table-box">
-              <table className="t">
-                <thead>
-                  <tr>
-                    <th scope="col">学会</th>
-                    <th scope="col">テーマ</th>
-                    <th scope="col">投稿締切</th>
-                    <th scope="col">開催</th>
-                    <th scope="col">投稿</th>
-                    <th scope="col">採択</th>
-                    <th scope="col">状態</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.length === 0 && (
+            <>
+              <div className="win alt scroll table-box">
+                <table className="t">
+                  <thead>
                     <tr>
-                      <td colSpan={7}>当てはまる学会はありません。</td>
+                      <th scope="col">学会</th>
+                      <th scope="col">テーマ</th>
+                      <th scope="col">投稿締切</th>
+                      <th scope="col">開催</th>
+                      <th scope="col">投稿</th>
+                      <th scope="col">採択</th>
+                      <th scope="col">状態</th>
                     </tr>
+                  </thead>
+                  <tbody>
+                    {rows.length === 0 && (
+                      <tr>
+                        <td colSpan={7}>当てはまる学会はありません。</td>
+                      </tr>
+                    )}
+                    {rows.map((c) => (
+                      <tr key={c.id}>
+                        <th scope="row">
+                          <Link to={conferencePath(c.id)}>
+                            {conferenceName(c)}
+                          </Link>
+                        </th>
+                        <td>{c.theme}</td>
+                        <td>
+                          {stageAfter(c.stage, "call")
+                            ? "締切済み"
+                            : fmtDate(c.schedule.submissionDeadline)}
+                        </td>
+                        <td>{fmtDate(c.schedule.sessionStartsAt)}</td>
+                        <td>
+                          {c.papers === null ? (
+                            <NotYet>締切の後に公開</NotYet>
+                          ) : (
+                            `${c.papers}本`
+                          )}
+                        </td>
+                        <td>
+                          {c.accepted === null ? (
+                            <NotYet>採否の後に公開</NotYet>
+                          ) : (
+                            `${c.accepted}本`
+                          )}
+                        </td>
+                        <td>
+                          <Badge color={stageColor(c.stage)}>
+                            {STAGE_LABEL[c.stage]}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {(next !== null || before !== null) && (
+                <Cmds>
+                  {before !== null && (
+                    <Cmd to="/conferences">最新の回へ戻る</Cmd>
                   )}
-                  {rows.map((c) => (
-                    <tr key={c.id}>
-                      <th scope="row">
-                        <Link to={conferencePath(c.id)}>
-                          {conferenceName(c)}
-                        </Link>
-                      </th>
-                      <td>{c.theme}</td>
-                      <td>
-                        {stageAfter(c.stage, "call")
-                          ? "締切済み"
-                          : fmtDate(c.schedule.submissionDeadline)}
-                      </td>
-                      <td>{fmtDate(c.schedule.sessionStartsAt)}</td>
-                      <td>
-                        {c.papers === null ? (
-                          <NotYet>締切の後に公開</NotYet>
-                        ) : (
-                          `${c.papers}本`
-                        )}
-                      </td>
-                      <td>
-                        {c.accepted === null ? (
-                          <NotYet>採否の後に公開</NotYet>
-                        ) : (
-                          `${c.accepted}本`
-                        )}
-                      </td>
-                      <td>
-                        <Badge color={stageColor(c.stage)}>
-                          {STAGE_LABEL[c.stage]}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  {next !== null && (
+                    <Cmd to={`/conferences?before=${next}`} go>
+                      第{next}回より前の学会を見る
+                    </Cmd>
+                  )}
+                </Cmds>
+              )}
+            </>
           );
         }}
       </Load>

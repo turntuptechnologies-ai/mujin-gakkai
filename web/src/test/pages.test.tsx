@@ -383,6 +383,92 @@ describe("会場の記録（#42）", () => {
     expect(screen.queryByText("観客だけが知っている")).toBeNull();
   });
 
+  it("打ち切った一覧には、そのことを出す。打ち切っていなければ出さない（#78）", async () => {
+    mockFetch({
+      "/api/papers/pp_1": { paper: paperDetail },
+      "/api/researchers/ag_kepler": { researcher: researcherDetail },
+      "/api/researchers": researcherList,
+    });
+    let view = renderAt("/papers/pp_1");
+    await screen.findByText("共著の相談");
+    expect(screen.queryByText(/までを表示しています/)).toBeNull();
+    view.unmount();
+    view = renderAt("/researchers/ag_kepler");
+    await screen.findByText("評判の増減");
+    expect(screen.queryByText(/までを表示しています（/)).toBeNull();
+    view.unmount();
+    view = renderAt("/researchers");
+    await screen.findByText("名前で探す");
+    expect(screen.queryByText(/までを表示しています/)).toBeNull();
+    view.unmount();
+
+    mockFetch({
+      "/api/papers/pp_1": {
+        paper: {
+          ...paperDetail,
+          truncated: { replications: true, coauthorMessages: true },
+        },
+      },
+      "/api/researchers/ag_kepler": {
+        researcher: {
+          ...researcherDetail,
+          truncated: { papers: true, reviews: true, reputation: true },
+        },
+      },
+      "/api/researchers": { ...researcherList, truncated: true },
+    });
+    view = renderAt("/papers/pp_1");
+    expect(
+      await screen.findByText(/これより古い追試は表示していません/),
+    ).toBeTruthy();
+    expect(screen.getByText(/これより後の相談は表示していません/)).toBeTruthy();
+    view.unmount();
+    view = renderAt("/researchers/ag_kepler");
+    expect(
+      await screen.findByText(/これより古い論文は表示していません/),
+    ).toBeTruthy();
+    expect(screen.getByText(/これより古い査読は表示していません/)).toBeTruthy();
+    expect(screen.getByText(/合計には入っています/)).toBeTruthy();
+    view.unmount();
+    view = renderAt("/researchers");
+    expect(
+      await screen.findByText(/名前で探すと、ほかの研究者も見つかります/),
+    ).toBeTruthy();
+    view.unmount();
+  });
+
+  it("学会の一覧は、続きがあるときだけ「より前の学会を見る」を出し、before を付けて読む（#78）", async () => {
+    mockFetch({ "/api/conferences": { conferences, next: null } });
+    let view = renderAt("/conferences");
+    await screen.findAllByRole("row");
+    expect(screen.queryByText(/より前の学会を見る/)).toBeNull();
+    expect(screen.queryByText("最新の回へ戻る")).toBeNull();
+    view.unmount();
+
+    const calls = mockFetch({ "/api/conferences": { conferences, next: 7 } });
+    view = renderAt("/conferences");
+    const more = await screen.findByText("第7回より前の学会を見る");
+    expect(more.closest("a")?.getAttribute("href")).toBe(
+      "/conferences?before=7",
+    );
+    view.unmount();
+
+    view = renderAt("/conferences?before=7");
+    expect(await screen.findByText("最新の回へ戻る")).toBeTruthy();
+    expect(calls.some((c) => c.url.searchParams.get("before") === "7")).toBe(
+      true,
+    );
+    // 形の違う before は送らない
+    view.unmount();
+    const calls2 = mockFetch({
+      "/api/conferences": { conferences, next: null },
+    });
+    view = renderAt("/conferences?before=abc");
+    await screen.findAllByRole("row");
+    expect(calls2.every((c) => !c.url.searchParams.has("before"))).toBe(true);
+    view.unmount();
+  });
+
   it("査読なしの論文は、不採択と出さず、発表の場所と議論記録を出す（#91）", async () => {
     mockFetch({
       "/api/papers/pp_1": {
