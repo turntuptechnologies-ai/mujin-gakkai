@@ -1,4 +1,5 @@
 // 観戦マップの API と WebSocket（#39）。会場は連打止めに当たらないよう DO を直接呼ぶ
+// （観客の接続の上限と連打止めのテストだけは、Worker の入口 /venue/ws を通す）
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
@@ -248,9 +249,14 @@ describe("観戦マップの接続の上限（IPv6 の /48。#77）", () => {
     const { c } = await sessionConf();
     const socks: WebSocket[] = [];
     // /64 を 1 本ずつ変える（拠点ごとの 5 本には届かない）。見出しで /48 を偽っても変わらない
+    // 同じ /48 の書き方違い（大文字、先頭の 0）も、見出しの大文字小文字も、同じに数える
+    const spell = (i: number) =>
+      i % 3 === 0
+        ? `2001:0DB8:0077:${i.toString(16).padStart(4, "0")}::1`
+        : `2001:db8:77:${i.toString(16)}::1`;
     for (let i = 0; i < SPECTATORS_PER_SITE; i++) {
-      const r = await open(c.id, `2001:db8:77:${i.toString(16)}::1`, {
-        "X-Spectator-Site": `fake-${i}`,
+      const r = await open(c.id, spell(i), {
+        [i % 2 ? "x-spectator-site" : "X-Spectator-Site"]: `fake-${i}`,
       });
       expect(r.status, `${i}`).toBe(101);
       socks.push(accept(r));
@@ -267,10 +273,13 @@ describe("観戦マップの接続の上限（IPv6 の /48。#77）", () => {
     // 1 本閉じれば、同じ /48 からもう 1 本つなげる
     const closed = socks.pop() as WebSocket;
     closed.close();
-    // 閉じたことが DO に届くまで少し待つ（接続の連打止めは /48 で 1 分 30 回なので、試すのは 5 回まで）
+    // 閉じたことが DO に届くまで待つ（接続の連打止めは /48 で 1 分 30 回なので、試すのは 5 回まで。
+    // ここまでで 21 回。混んだマシンでも届くよう、待ちは合わせて 5 秒まで）
     let again = 429;
     for (let i = 0; i < 5 && again !== 101; i++) {
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) =>
+        setTimeout(r, Math.min(2000, 200 * (i + 1) ** 2)),
+      );
       const r = await open(c.id, "2001:db8:77:fffe::1");
       again = r.status;
       if (again === 101) socks.push(accept(r));

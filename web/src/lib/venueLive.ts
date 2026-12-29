@@ -3,6 +3,7 @@
 // 2. live で今の居場所と最近の出来事を受け取る
 // 3. ためた分と後から届く分は、seq > lastSeq のものだけを seq の順に 1 回ずつ当てる。seq が飛んだら live を読み直す
 // 4. closed が来たら知らせる。切れたら少し待って 1 から開き直す
+// 5. 開く前に断られたら（観客の上限・連打止め）、今の様子だけを読んで出し、間隔を延ばしながら開き直す
 // 観客からは WebSocket に何も送らない
 import type {
   VenueEvent,
@@ -107,7 +108,11 @@ export function connectLive(
     timer = setTimeout(start, delay);
   };
 
-  /** 開く前に断られたとき。閉会していたら開き直さず、そうでなければ待って開き直す */
+  /**
+   * 開く前に断られたとき。閉会していたら開き直さず、そうでなければ待って開き直す。
+   * 確かめるために読んだ今の様子は、そのまま画面に出す（観客の上限や連打止めで中継につなげない観客も、
+   * つなぎ直すたびの様子は見られるように。読む回数は増やさない。#77）
+   */
   const checkThenRetry = () => {
     if (stopped || closed) return;
     teardown();
@@ -121,6 +126,8 @@ export function connectLive(
           h.onLive(live);
           return;
         }
+        h.onLive(live);
+        h.onState(fromLive(live));
         retry();
       },
       () => {

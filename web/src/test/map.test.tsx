@@ -317,7 +317,7 @@ describe("中継の受け方", () => {
     stop();
   });
 
-  it("開く前に断られ、閉会していたら開き直さない。閉会していなければ待つ時間を延ばして開き直す", async () => {
+  it("開く前に断られ、閉会していたら開き直さない。閉会していなければ、読んだ今の様子を出して、待つ時間を延ばして開き直す", async () => {
     vi.useFakeTimers();
     stubWebSocket();
     let status: VenueLive["status"] = "open";
@@ -326,11 +326,12 @@ describe("中継の受け方", () => {
         json({ ...liveAt(timeline(), 0), status }),
     });
     const lives: string[] = [];
+    const states: LiveState[] = [];
     const stop = connectLive(
       "cf_1",
       {
         onLive: (l) => lives.push(l.status),
-        onState() {},
+        onState: (s) => states.push(s),
         onClosed() {},
         onConnection() {},
       },
@@ -339,6 +340,10 @@ describe("中継の受け方", () => {
     FakeWebSocket.last().drop();
     await vi.advanceTimersByTimeAsync(999);
     expect(FakeWebSocket.all).toHaveLength(1);
+    // 中継につなげなくても、確かめるために読んだ今の様子は画面に渡る（#77）
+    expect(lives).toEqual(["open"]);
+    expect(states).toHaveLength(1);
+    expect(states[0]?.lastSeq).toBe(liveAt(timeline(), 0).lastSeq);
     await vi.advanceTimersByTimeAsync(1);
     expect(FakeWebSocket.all).toHaveLength(2);
     // 2 回目は倍待つ
@@ -352,7 +357,9 @@ describe("中継の受け方", () => {
     FakeWebSocket.last().drop();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(FakeWebSocket.all).toHaveLength(3);
-    expect(lives).toEqual(["closing"]);
+    // 断られるたびに 1 回ずつ読む（読む回数は増やさない）
+    expect(lives).toEqual(["open", "open", "closing"]);
+    expect(states).toHaveLength(2);
     stop();
   });
 
