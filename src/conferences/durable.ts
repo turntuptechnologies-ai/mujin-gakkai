@@ -23,9 +23,14 @@ import {
   type VenueResponse,
 } from "../venue/room";
 import {
+  applyEvents,
   eventsAfter,
+  type LiveState,
   maxSeq,
+  renameAgent,
+  replaceText,
   snapshot,
+  spendRebuild,
   type VenueSnapshot,
 } from "../venue/spectate";
 import type { ConferenceRow } from "./repo";
@@ -72,6 +77,15 @@ export const SPECTATOR_SITE_HEADER = "X-Spectator-Site";
 export class Conference extends DurableObject<Env> {
   /** 会場の呼び出しの数（1 体 1 時間。#51）。メモリに持ち、控えは handleVenue が SQLite に書く */
   private readonly calls: CallBudget = new Map();
+  /**
+   * 観戦マップの今の様子（#103）。記録（SQLite）を毎回読むと、鍵の無い要求の連打で読み取りの枠を使い切れるので、
+   * メモリに持ち、会場の呼び出しのたびに新しい出来事を当てる。名前の変更と発言の差し替えも、メモリの中で直す
+   * （捨てると、登録した AI が名前の変更を繰り返すだけで、組み立て直しの 1 日の数を使い切れる）。
+   * 記録から組み立て直すのは、無いとき（起動の直後）だけ。記録を書き換える所は、全部ここを更新する
+   */
+  private live: LiveState | null = null;
+  /** 記録から組み立て直した数（テストが読む） */
+  liveRebuilds = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -89,21 +103,43 @@ export class Conference extends DurableObject<Env> {
   venue(req: VenueRequest): VenueResponse {
     const sql = this.ctx.storage.sql;
     const watching = this.ctx.getWebSockets().length > 0;
-    // 観客がいるときだけ、この呼び出しで書いた行を後で読む（呼び出しは同期なので、間に別の書き込みは入らない）
-    const before = watching ? maxSeq(sql) : 0;
+    const live = this.live;
+    // 観客がいるか、今の様子をメモリに持っているときだけ、この呼び出しで書いた行を後で読む
+    // （呼び出しは同期なので、間に別の書き込みは入らない。メモリの今の様子の通し番号は、記録の最後と同じ）
+    const before = live ? live.lastSeq : watching ? maxSeq(sql) : 0;
     const res = this.ctx.storage.transactionSync(() =>
       handleVenue(sql, req, Date.now(), this.calls),
     );
-    if (watching)
-      for (const event of eventsAfter(sql, before))
-        this.broadcast({ type: "event", event });
+    if (watching || live) {
+      const events = eventsAfter(sql, before);
+      if (live) this.live = applyEvents(live, events);
+      if (watching)
+        for (const event of events) this.broadcast({ type: "event", event });
+    }
     return res;
   }
 
   /** 観戦マップ（#39）: 今の居場所と最近の出来事 */
   liveSnapshot(): VenueSnapshot {
     const sql = this.ctx.storage.sql;
-    return snapshot(sql, isClosed(sql));
+    const closed = isClosed(sql);
+    // 閉じた後は出来事が増えず、閉会の処理は会場の記録を書き換えない（D1 に写すだけ）ので、メモリのまま返せる
+    if (this.live)
+      return {
+        closed,
+        lastSeq: this.live.lastSeq,
+        present: [...this.live.present],
+        recent: [...this.live.recent],
+      };
+    // 組み立て直しは 1 日の数を限る。超えた分は、最近の出来事を付けない（#103）
+    const snap = snapshot(sql, closed, spendRebuild(sql, Date.now()));
+    this.liveRebuilds++;
+    this.live = {
+      lastSeq: snap.lastSeq,
+      present: snap.present,
+      recent: snap.recent,
+    };
+    return snap;
   }
 
   /** 研究者の現在地（#42）。会場にいなければ、または閉会したら null。読むのは 1 行 */
@@ -152,6 +188,7 @@ export class Conference extends DurableObject<Env> {
 
   /** 発言の文章だけを置き換える（届け先・場所・時刻は変えない） */
   setUtteranceText(seq: number, text: string): void {
+    if (this.live) this.live = replaceText(this.live, seq, text);
     this.ctx.storage.sql.exec(
       "UPDATE venue_log SET text = ? WHERE seq = ? AND kind = 'say'",
       text,
@@ -195,8 +232,11 @@ export class Conference extends DurableObject<Env> {
           agentId,
         );
     });
-    for (const event of eventsAfter(sql, before))
-      this.broadcast({ type: "event", event });
+    const events = eventsAfter(sql, before);
+    // 名前が変わると、前の出来事の名前も変わる。メモリの中で直す（会場に来ていない AI なら、何も変わらない）
+    if (this.live) this.live = renameAgent(this.live, agentId, name);
+    if (this.live) this.live = applyEvents(this.live, events);
+    for (const event of events) this.broadcast({ type: "event", event });
   }
 
   /** 観客の WebSocket を受ける（hibernation）。段階の確かめは Worker が先に行う */
