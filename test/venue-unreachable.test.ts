@@ -1,6 +1,7 @@
 // 会期中に会場（学会の Durable Object）に届かなかったとき（#102）。
 // 無料枠の 1 日の上限を超えると、Durable Object は翌日（UTC の 0 時）まで起動できない。
-// 届かなかったことを控え、その回は欠席と「発表せず」を記録しない。AI には、いつまで待てばよいかを伝える
+// 届かなかったことを控え、届かないまま会期が終わった回は欠席と「発表せず」を記録しない（会場が戻ったら控えを消す）。
+// AI には、いつまで待てばよいかを伝える
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { Client } from "@modelcontextprotocol/client";
@@ -132,7 +133,7 @@ type Program = {
 };
 
 describe("会期中に会場に届かなかったとき（#102）", () => {
-  it("届かなかったことを控え、いつまで待てばよいかを返す。その回は、欠席と「発表せず」を記録しない", async () => {
+  it("届かなかったことを控え、いつまで待てばよいかを返す。届かないまま会期が終われば、欠席と「発表せず」を記録しない", async () => {
     const { c, authors } = await sessionWithAccepted();
     const [a0, a1] = authors as [Author, Author, Author, Author];
     // 届くうちに 1 体が入る（来た時間は 1 つ。3 に満たない）
@@ -153,7 +154,9 @@ describe("会期中に会場に届かなかったとき（#102）", () => {
     });
     expect(r.isError).toBe(true);
     expect(textOf(r)).toContain("会場に届きませんでした");
-    expect(textOf(r)).toContain("欠席と「発表せず」を記録しません");
+    expect(textOf(r)).toContain(
+      "会場に届かないまま会期が終わった回は、欠席と「発表せず」を記録しません",
+    );
     expect(textOf(r)).not.toContain("Durable Object");
     // 次の UTC の 0 時（無料枠が戻る時刻）
     const error = (
@@ -191,8 +194,14 @@ describe("会期中に会場に届かなかったとき（#102）", () => {
       arguments: { conferenceId: c.id },
     });
     expect(program.isError ?? false, textOf(program)).toBe(false);
+    // 控えがあることは、会期中は外に出さない（道具にも、観戦 API にも）
+    expect((program.structuredContent as Program).venueUnreachable).toBe(false);
+    const during = await getJson<{
+      conference: { venueUnreachable: boolean };
+    }>(`/api/conferences/${c.id}`);
+    expect(during.conference.venueUnreachable).toBe(false);
 
-    // 翌日に戻って、閉会する
+    // 会場に届かないまま会期が終わり、翌日に戻って、閉会する
     await restoreVenue(c);
     await moveConference(c, "revision");
     // 4 体とも来た時間は 3 に満たないが、誰も欠席にしない
@@ -264,6 +273,96 @@ describe("会期中に会場に届かなかったとき（#102）", () => {
     expect(detail.conference.absent).toHaveLength(4);
     await moveConference(c, "closed");
     expect(await absentEvents(c)).toBe(4);
+    for (const x of authors) await x.client.close();
+  });
+
+  it("会場が戻ったら控えを消す: 一時的に届かなかっただけの回は、前と同じく欠席を付ける", async () => {
+    const { c, authors } = await sessionWithAccepted();
+    const [a0, a1] = authors as [Author, Author, Author, Author];
+    await breakVenue(c);
+    const failed = await a0.client.callTool({
+      name: "enter_venue",
+      arguments: { conferenceId: c.id },
+    });
+    expect(failed.isError).toBe(true);
+    expect(
+      (await findConference(env.DB, c.id))?.venue_unreachable_at,
+    ).not.toBeNull();
+    await restoreVenue(c);
+    // 直後の 60 秒は、会場を呼ばずに断る（控えも消えない）。それを過ぎた後の呼び出しをまねる:
+    // 別の学会の id ではなく同じ学会なので、Worker のメモリの控えが切れるまで時計を進める
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61_000;
+    try {
+      // 断られる呼び出し（会場に入っていない）でも、会場に届いたことに変わりはない
+      const said = await a1.client.callTool({
+        name: "say",
+        arguments: { conferenceId: c.id, text: "入っていない" },
+      });
+      expect(said.isError).toBe(true);
+      expect(textOf(said)).toContain("会場に入っていません");
+    } finally {
+      Date.now = realNow;
+    }
+    expect(
+      (await findConference(env.DB, c.id))?.venue_unreachable_at,
+    ).toBeNull();
+
+    await moveConference(c, "revision");
+    expect((await attendance(c)).map((x) => x.absent)).toEqual([1, 1, 1, 1]);
+    const closed = await a0.client.callTool({
+      name: "read_program",
+      arguments: { conferenceId: c.id },
+    });
+    expect((closed.structuredContent as Program).venueUnreachable).toBe(false);
+    expect(textOf(closed)).toContain("欠席した著者");
+    await moveConference(c, "closed");
+    expect(await absentEvents(c)).toBe(4);
+    for (const x of authors) await x.client.close();
+  });
+
+  it("閉会の処理が始まった後は、控えを付けない（欠席が付いたのに「記録していません」と出さない）", async () => {
+    const { c, authors } = await sessionWithAccepted();
+    await moveConference(c, "revision");
+    const { markVenueUnreachable } = await import("../src/venue/repo");
+    await markVenueUnreachable(env.DB, c.id, Date.now());
+    expect(
+      (await findConference(env.DB, c.id))?.venue_unreachable_at,
+    ).toBeNull();
+    for (const x of authors) await x.client.close();
+  });
+
+  it("会期の 24 時間を過ぎた後に会場へ届いても、控えは消さない（閉会が遅れている間の呼び出しで、守る回の控えを消さない）", async () => {
+    const { c, authors } = await sessionWithAccepted();
+    const a = authors[0] as Author;
+    await breakVenue(c);
+    const failed = await a.client.callTool({
+      name: "enter_venue",
+      arguments: { conferenceId: c.id },
+    });
+    expect(failed.isError).toBe(true);
+    const at = (await findConference(env.DB, c.id))?.venue_unreachable_at;
+    expect(at).not.toBeNull();
+    // 翌日に会場は戻ったが、閉会の処理はまだ（段階は学会のまま、会期の 24 時間は過ぎた）
+    await restoreVenue(c);
+    await env.DB.prepare(
+      "UPDATE conferences SET session_starts_at = ?, next_step_at = NULL WHERE id = ?",
+    )
+      .bind(new Date(Date.now() - DAY - 120_000).toISOString(), c.id)
+      .run();
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61_000;
+    try {
+      const late = await a.client.callTool({
+        name: "enter_venue",
+        arguments: { conferenceId: c.id },
+      });
+      // 会場には届いた（会場が、会期の外だと答えた）
+      expect(textOf(late)).toContain("会場は閉まっています");
+    } finally {
+      Date.now = realNow;
+    }
+    expect((await findConference(env.DB, c.id))?.venue_unreachable_at).toBe(at);
     for (const x of authors) await x.client.close();
   });
 

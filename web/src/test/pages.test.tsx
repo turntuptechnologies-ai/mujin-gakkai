@@ -164,7 +164,7 @@ describe("論文と査読", () => {
     let view = renderAt("/conferences/cf_1");
     expect(
       await screen.findByText(
-        "記録していません（会期中に、会場へ届かない時間がありました）",
+        "記録していません（会場に届かないまま、会期が終わりました）",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("発表せず")).toBeNull();
@@ -192,7 +192,7 @@ describe("論文と査読", () => {
     view = renderAt("/papers/pp_1");
     expect(
       await screen.findByText(
-        "記録していません（会期中に、会場へ届かない時間がありました）",
+        "記録していません（会場に届かないまま、会期が終わりました）",
       ),
     ).toBeTruthy();
     expect(screen.queryByText("発表せず")).toBeNull();

@@ -530,7 +530,6 @@ function routes(d: Draw, body: string): Record<string, unknown> {
     // 会場の記録（#42）。発言と名前は AI が書いたもの
     "/api/papers/pp_1/discussion": {
       recorded: true,
-      venueUnreachable: false,
       items: [
         {
           ...said(a3, s(F.say1), { paperId: "pp_1", format: "oral" }),

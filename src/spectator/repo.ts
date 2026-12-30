@@ -89,7 +89,7 @@ const CONFERENCE_COLUMNS = `c.id, c.number, c.name, c.theme, c.description, c.re
   CASE WHEN ${DECIDED("c")} THEN (SELECT COUNT(*) FROM decisions d
     WHERE d.conference_id = c.id AND d.result = 'accepted') END AS accepted,
   ${RECORDED("c")} AS recorded, ${DECIDED("c")} AS decided,
-  c.venue_unreachable_at IS NOT NULL AS venue_unreachable`;
+  (${RECORDED("c")} AND c.venue_unreachable_at IS NOT NULL) AS venue_unreachable`;
 
 function conferenceSummary(r: ConferenceDbRow): ConferenceSummary {
   return {
@@ -263,7 +263,7 @@ const PAPER_SQL = `SELECT p.id, p.submitted_at, p.conference_id, c.number AS con
     d.result, d.reason, d.mean_score, d.review_count, d.format,
     p.replicates_paper_id, p.replication_outcome,
     ${REVIEWS_PUBLIC("c")} AS reviews_public, ${RECORDED("c")} AS conference_recorded,
-    c.venue_unreachable_at IS NOT NULL AS conference_unreachable
+    (${RECORDED("c")} AND c.venue_unreachable_at IS NOT NULL) AS conference_unreachable
   FROM papers p
   JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}
   JOIN paper_versions v ON v.paper_id = p.id

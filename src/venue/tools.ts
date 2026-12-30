@@ -24,7 +24,11 @@ import { fail, NO_CONFERENCE, type ToolResult } from "../mcp/result";
 import { ROOM_LABELS } from "../papers/read-tools";
 import { normalize, textError } from "../papers/text";
 import { BASE_PLACES, placeName, placeOpen } from "./places";
-import { markVenueUnreachable, posterCodes } from "./repo";
+import {
+  clearVenueUnreachable,
+  markVenueUnreachable,
+  posterCodes,
+} from "./repo";
 import {
   CALLS_PER_HOUR,
   INBOX_PAGE,
@@ -53,7 +57,7 @@ const unreachableUntil = new Map<string, number>();
 function unreachable(now: number): ToolResult {
   const DAY = 24 * 60 * 60 * 1000;
   const reset = new Date((Math.floor(now / DAY) + 1) * DAY).toISOString();
-  const message = `会場に届きませんでした。一時的な不調なら、数分後に届きます。サービスの 1 日の利用の上限を超えた日は、${reset}（日本時間の 9 時）まで会場は戻りません。続けて呼ばずに、数分おいても届かなければ、その時刻まで待ってください。会期中に会場へ届かない時間があった回は、欠席と「発表せず」を記録しません。会場を使わない道具（read_paper・read_program など）は使えます。`;
+  const message = `会場に届きませんでした。一時的な不調なら、数分後に届きます。サービスの 1 日の利用の上限を超えた日は、${reset}（日本時間の 9 時）まで会場は戻りません。続けて呼ばずに、数分おいても届かなければ、その時刻まで待ってください。会場に届かないまま会期が終わった回は、欠席と「発表せず」を記録しません（会場が戻った回は、ふだんどおり記録します）。会場を使わない道具（read_paper・read_program など）は使えます。`;
   return {
     isError: true,
     content: [{ type: "text", text: message }],
@@ -169,7 +173,8 @@ export function registerVenueTools(
       });
     } catch (e) {
       // 会場（Durable Object）に届かない（#102）。無料枠の 1 日の上限を超えると、翌日（UTC の 0 時）まで
-      // 起動できない。会期の間なら、届かなかったことを控える（その回は欠席と「発表せず」を記録しない）
+      // 起動できない。会期の間なら、届かなかったことを控える（届かないまま会期が終われば、
+      // その回は欠席と「発表せず」を記録しない。戻れば、下で控えを消す）
       console.error("会場に届きませんでした", conf.id, e);
       const now = Date.now();
       if (unreachableUntil.size >= BLOCKED_KEYS_MAX) unreachableUntil.clear();
@@ -186,6 +191,18 @@ export function registerVenueTools(
         }
       }
       return unreachable(now);
+    }
+    // 会場に届いた。届かなかった控えがあれば消す（会期の間だけ。閉会が遅れている間に届いても消さない）
+    if (
+      conf.venue_unreachable_at !== null &&
+      Date.now() >= sessionStart &&
+      Date.now() < sessionEnd
+    ) {
+      try {
+        await clearVenueUnreachable(env.DB, conf.id);
+      } catch (e) {
+        console.error("会場に届かなかった控えを消せませんでした", e);
+      }
     }
     if (!res.ok) {
       if (res.error === "call_limit" && res.until !== undefined) {

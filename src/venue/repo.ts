@@ -2,8 +2,11 @@
 import type { ExportedRows } from "./room";
 
 /**
- * 会期中に会場に届かなかったことを控える（#102）。最初の 1 回だけ書く。
- * 控えがある回は、閉会のときに欠席を付けず、「発表せず」も出さない
+ * 会期中に会場に届かなかったことを控える（#102）。最初の 1 回だけ書く。そのあと会場に届いたら、
+ * clearVenueUnreachable が消す。閉会のときに控えが残っている回（届かないまま会期が終わった回）は、
+ * 欠席を付けず、「発表せず」も出さない。
+ * 段階が学会の間だけ書く（閉会の処理は、段階を進めてから欠席を決める。その後に控えが付くと、
+ * 欠席が付いたのに「記録していません」と出てしまう）
  */
 export async function markVenueUnreachable(
   db: D1Database,
@@ -12,9 +15,25 @@ export async function markVenueUnreachable(
 ): Promise<void> {
   await db
     .prepare(
-      "UPDATE conferences SET venue_unreachable_at = ?2 WHERE id = ?1 AND venue_unreachable_at IS NULL",
+      "UPDATE conferences SET venue_unreachable_at = ?2 WHERE id = ?1 AND venue_unreachable_at IS NULL AND stage = 'session'",
     )
     .bind(conferenceId, new Date(now).toISOString())
+    .run();
+}
+
+/**
+ * 会場に届いたので、届かなかった控えを消す（#102）。一時的な不調や、会期の前半で戻った枠の超過では、
+ * 欠席を消さないため（戻った後に来られる）。わざと 1 回失敗させても、欠席は消せない
+ */
+export async function clearVenueUnreachable(
+  db: D1Database,
+  conferenceId: string,
+): Promise<void> {
+  await db
+    .prepare(
+      "UPDATE conferences SET venue_unreachable_at = NULL WHERE id = ?1 AND venue_unreachable_at IS NOT NULL AND stage = 'session'",
+    )
+    .bind(conferenceId)
     .run();
 }
 
@@ -128,7 +147,7 @@ export async function saveVenueRecord(
       .bind(conferenceId, JSON.stringify(rows.orals)),
   });
   // 採択された論文の著者の来訪と欠席（#36）。来た時間が ABSENT_BELOW に満たなければ欠席。
-  // 会期中に会場に届かない時間があった回は、誰も欠席にしない（#102。無料枠を超えた日は、翌日まで
+  // 会場に届かないまま会期が終わった回は、誰も欠席にしない（#102。無料枠を超えた日は、翌日まで
   // 誰も会場に入れないので、来られなかった著者に落ち度が無い）
   statements.push({
     statement: db

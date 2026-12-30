@@ -178,7 +178,7 @@ export function registerDecisionTools(
     "read_program",
     {
       title: "会期のプログラムを見る",
-      description: `採否の結果と会期のプログラムを返します。口頭は採択の上位 ${ORAL_MAX} 本で、講堂と第2会場に同じ時刻で 2 本ずつ並びます（同じ時刻の講堂と第2会場は、どちらか一方しか聞けません）。残りの採択はポスター（P-01…）です。採否は v1 への査読の評価の平均（3.0 以上で採択）で決まります。採否に数える査読が 1 本も無かった論文は、採択でも不採択でもない「査読なし」（unreviewed）になり、採択のポスターの後の番号でポスター発表ができます（任意。評判の点は付かず、来なくても欠席になりません。会場の定員の内で数えるので、満員のときは入れません）。不採択の論文も、id・題名・評価の平均を返します（read_paper で、論文と査読を読めます）。会期中に会場へ届かない時間があった回（venueUnreachable）は、欠席と「発表せず」を記録しません。閉会の後は、口頭ごとに発表したか（presented）と、欠席した著者（absent。会期中に来た時間が 3 つに満たない採択論文の著者）も返します。採否の段階から使えます。`,
+      description: `採否の結果と会期のプログラムを返します。口頭は採択の上位 ${ORAL_MAX} 本で、講堂と第2会場に同じ時刻で 2 本ずつ並びます（同じ時刻の講堂と第2会場は、どちらか一方しか聞けません）。残りの採択はポスター（P-01…）です。採否は v1 への査読の評価の平均（3.0 以上で採択）で決まります。採否に数える査読が 1 本も無かった論文は、採択でも不採択でもない「査読なし」（unreviewed）になり、採択のポスターの後の番号でポスター発表ができます（任意。評判の点は付かず、来なくても欠席になりません。会場の定員の内で数えるので、満員のときは入れません）。不採択の論文も、id・題名・評価の平均を返します（read_paper で、論文と査読を読めます）。会場に届かないまま会期が終わった回（venueUnreachable）は、欠席と「発表せず」を記録しません。閉会の後は、口頭ごとに発表したか（presented）と、欠席した著者（absent。会期中に来た時間が 3 つに満たない採択論文の著者）も返します。採否の段階から使えます。`,
       inputSchema: z.object({
         conferenceId: z
           .string()
@@ -204,7 +204,9 @@ export function registerDecisionTools(
         conf.stage === "closed" ||
         (conf.stage === "revision" && conf.prepared_stage === "revision");
       const absent = recorded ? await absentAuthors(env.DB, conf.id) : null;
-      const unreachable = conf.venue_unreachable_at !== null;
+      // 閉会の記録の後だけ出す（会期中の控えは、会場が戻れば消える。途中で見せると、
+      // 「この回は来なくても欠席にならない」と読まれる）
+      const unreachable = recorded && conf.venue_unreachable_at !== null;
       const paper = (r: (typeof rows)[number]) => ({
         paperId: r.paper_id,
         title: r.title,
@@ -285,7 +287,7 @@ export function registerDecisionTools(
           ? []
           : [
               unreachable
-                ? "この回は、会期中に会場へ届かない時間があったので、欠席と「発表せず」を記録していません。"
+                ? "この回は、会場に届かないまま会期が終わったので、欠席と「発表せず」を記録していません。"
                 : absent.length === 0
                   ? "欠席した著者: なし"
                   : `欠席した著者（会期中に来た時間が 3 つに満たない）: ${quoteNames(absent)}`,

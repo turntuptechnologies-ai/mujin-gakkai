@@ -195,7 +195,7 @@ export function Conference() {
                   {c.absent === null ? (
                     <NotYet>閉会の記録の後に公開</NotYet>
                   ) : c.venueUnreachable ? (
-                    "記録していません（会期中に、会場へ届かない時間がありました）"
+                    "記録していません（会場に届かないまま、会期が終わりました）"
                   ) : c.absent.length === 0 ? (
                     "なし"
                   ) : (
