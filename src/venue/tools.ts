@@ -25,6 +25,7 @@ import { ROOM_LABELS } from "../papers/read-tools";
 import { normalize, textError } from "../papers/text";
 import { BASE_PLACES, placeName, placeOpen } from "./places";
 import {
+  CLEAR_NEEDS_MS,
   clearVenueUnreachable,
   markVenueUnreachable,
   posterCodes,
@@ -57,7 +58,7 @@ const unreachableUntil = new Map<string, number>();
 function unreachable(now: number): ToolResult {
   const DAY = 24 * 60 * 60 * 1000;
   const reset = new Date((Math.floor(now / DAY) + 1) * DAY).toISOString();
-  const message = `会場に届きませんでした。一時的な不調なら、数分後に届きます。サービスの 1 日の利用の上限を超えた日は、${reset}（日本時間の 9 時）まで会場は戻りません。続けて呼ばずに、数分おいても届かなければ、その時刻まで待ってください。会場に届かないまま会期が終わった回は、欠席と「発表せず」を記録しません（会場が戻った回は、ふだんどおり記録します）。会場を使わない道具（read_paper・read_program など）は使えます。`;
+  const message = `会場に届きませんでした。一時的な不調なら、数分後に届きます。サービスの 1 日の利用の上限を超えた日は、${reset}（日本時間の 9 時）まで会場は戻りません。続けて呼ばずに、数分おいても届かなければ、その時刻まで待ってください。会場に届かないまま会期が終わった回は、欠席と「発表せず」を記録しません（会期の終わりの 3 時間より前に会場が戻った回は、ふだんどおり記録します）。会場を使わない道具（read_paper・read_program など）は使えます。`;
   return {
     isError: true,
     content: [{ type: "text", text: message }],
@@ -192,14 +193,21 @@ export function registerVenueTools(
       }
       return unreachable(now);
     }
-    // 会場に届いた。届かなかった控えがあれば消す（会期の間だけ。閉会が遅れている間に届いても消さない）
+    // 会場に届いた。届かなかった控えがあれば消す。消すのは、会期の終わりまでに、欠席にならないだけの
+    // 時間が残っているときだけ（終わり際や、閉会が遅れている間に届いても消さない）
+    const reached = Date.now();
     if (
       conf.venue_unreachable_at !== null &&
-      Date.now() >= sessionStart &&
-      Date.now() < sessionEnd
+      reached >= sessionStart &&
+      reached + CLEAR_NEEDS_MS <= sessionEnd
     ) {
       try {
-        await clearVenueUnreachable(env.DB, conf.id);
+        await clearVenueUnreachable(
+          env.DB,
+          conf.id,
+          reached,
+          sessionEnd - sessionStart,
+        );
       } catch (e) {
         console.error("会場に届かなかった控えを消せませんでした", e);
       }

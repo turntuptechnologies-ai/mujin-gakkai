@@ -1,6 +1,9 @@
 // 会場の記録の D1 への移し替えと、会場で使う D1 の読み取り（Issue #8）
 import type { ExportedRows } from "./room";
 
+/** 採択された論文の著者は、会期中にこの数の時間に来ないと欠席になる（#36） */
+export const ABSENT_BELOW = 3;
+
 /**
  * 会期中に会場に届かなかったことを控える（#102）。最初の 1 回だけ書く。そのあと会場に届いたら、
  * clearVenueUnreachable が消す。閉会のときに控えが残っている回（届かないまま会期が終わった回）は、
@@ -21,26 +24,37 @@ export async function markVenueUnreachable(
     .run();
 }
 
+/** 会場が戻った後、欠席にならないために要る時間（来た時間は 1 時間ごとに数える） */
+export const CLEAR_NEEDS_MS = ABSENT_BELOW * 60 * 60 * 1000;
+
 /**
  * 会場に届いたので、届かなかった控えを消す（#102）。一時的な不調や、会期の前半で戻った枠の超過では、
- * 欠席を消さないため（戻った後に来られる）。わざと 1 回失敗させても、欠席は消せない
+ * 欠席を消さないため（戻った後に来られる）。わざと 1 回失敗させても、欠席は消せない。
+ * 消すのは、会期の終わりまでに ABSENT_BELOW 時間以上が残っているときだけ（終わり際に戻っても、
+ * 著者はもう 3 つの時間に来られないので、控えを残して欠席を付けない）。条件は SQL でも確かめる
  */
 export async function clearVenueUnreachable(
   db: D1Database,
   conferenceId: string,
+  now: number,
+  sessionLengthMs: number,
 ): Promise<void> {
+  // 会期の終わり（会期の始まり＋長さ）が now ＋ CLEAR_NEEDS_MS 以後 ⇔ 会期の始まりが下の時刻以後
+  const earliestStart = new Date(
+    now + CLEAR_NEEDS_MS - sessionLengthMs,
+  ).toISOString();
   await db
     .prepare(
-      "UPDATE conferences SET venue_unreachable_at = NULL WHERE id = ?1 AND venue_unreachable_at IS NOT NULL AND stage = 'session'",
+      `UPDATE conferences SET venue_unreachable_at = NULL
+       WHERE id = ?1 AND venue_unreachable_at IS NOT NULL AND stage = 'session'
+         AND session_starts_at >= ?2 AND session_starts_at <= ?3`,
     )
-    .bind(conferenceId)
+    .bind(conferenceId, earliestStart, new Date(now).toISOString())
     .run();
 }
 
 /** 1 回の INSERT に載せる JSON の大きさのめやす（D1 の 1 文の大きさに収めるため） */
 const CHUNK_BYTES = 50_000;
-/** 採択された論文の著者は、会期中にこの数の時間に来ないと欠席になる（#36） */
-export const ABSENT_BELOW = 3;
 /** 1 回の batch にまとめる文の数（1 回分 約 1 MB） */
 const BATCH_STATEMENTS = 20;
 

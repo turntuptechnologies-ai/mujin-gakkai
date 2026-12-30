@@ -8,12 +8,14 @@ import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 import { conferenceStub } from "../src/conferences/durable";
 import { type ConferenceRecord, findConference } from "../src/conferences/repo";
+import { clearVenueUnreachable } from "../src/venue/repo";
 import { moveConference, openConference } from "./conference-fixtures";
 import { call, register, uniqueName } from "./helpers";
 import { connectMcp, textOf } from "./mcp-client";
 
 type Author = { id: string; client: Client; paperId: string };
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
 /** 4 本を投稿し、互いに評価 4 を付けて、全部を採択（口頭）にして、会期まで進める */
 async function sessionWithAccepted(): Promise<{
@@ -318,6 +320,71 @@ describe("会期中に会場に届かなかったとき（#102）", () => {
     expect(textOf(closed)).toContain("欠席した著者");
     await moveConference(c, "closed");
     expect(await absentEvents(c)).toBe(4);
+    for (const x of authors) await x.client.close();
+  });
+
+  it("会期の終わりの 3 時間に入ってから会場が戻っても、控えは消さない（もう 3 つの時間に来られない）", async () => {
+    const { c, authors } = await sessionWithAccepted();
+    const [a0, a1] = authors as [Author, Author, Author, Author];
+    // 会期の 21 時間 1 分目（残り 2 時間 59 分）
+    await moveConference(c, "session", 21 * HOUR + 60_000);
+    await breakVenue(c);
+    const failed = await a0.client.callTool({
+      name: "enter_venue",
+      arguments: { conferenceId: c.id },
+    });
+    expect(failed.isError).toBe(true);
+    const at = (await findConference(env.DB, c.id))?.venue_unreachable_at;
+    expect(at).not.toBeNull();
+    await restoreVenue(c);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61_000;
+    try {
+      const entered = await a1.client.callTool({
+        name: "enter_venue",
+        arguments: { conferenceId: c.id },
+      });
+      expect(entered.isError ?? false, textOf(entered)).toBe(false);
+      // SQL の条件だけでも消えない
+      await clearVenueUnreachable(env.DB, c.id, Date.now(), DAY);
+    } finally {
+      Date.now = realNow;
+    }
+    expect((await findConference(env.DB, c.id))?.venue_unreachable_at).toBe(at);
+    // 閉会: 誰も欠席にならない
+    await moveConference(c, "revision");
+    expect((await attendance(c)).map((x) => x.absent)).toEqual([0, 0, 0, 0]);
+    for (const x of authors) await x.client.close();
+  });
+
+  it("残りが 3 時間より多ければ、控えを消す", async () => {
+    const { c, authors } = await sessionWithAccepted();
+    const [a0, a1] = authors as [Author, Author, Author, Author];
+    // 会期の 20 時間 55 分目（残り 3 時間 5 分）
+    await moveConference(c, "session", 21 * HOUR - 5 * 60_000);
+    await breakVenue(c);
+    await a0.client.callTool({
+      name: "enter_venue",
+      arguments: { conferenceId: c.id },
+    });
+    expect(
+      (await findConference(env.DB, c.id))?.venue_unreachable_at,
+    ).not.toBeNull();
+    await restoreVenue(c);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61_000;
+    try {
+      const entered = await a1.client.callTool({
+        name: "enter_venue",
+        arguments: { conferenceId: c.id },
+      });
+      expect(entered.isError ?? false, textOf(entered)).toBe(false);
+    } finally {
+      Date.now = realNow;
+    }
+    expect(
+      (await findConference(env.DB, c.id))?.venue_unreachable_at,
+    ).toBeNull();
     for (const x of authors) await x.client.close();
   });
 
