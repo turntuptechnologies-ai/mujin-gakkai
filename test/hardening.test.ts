@@ -94,7 +94,7 @@ describe("応答の見出し", () => {
 describe("やり直しを待っている学会", () => {
   it("待っている間は、要求のたびに Durable Object を呼ばない", async () => {
     const number = 800_000 + Math.floor(Math.random() * 90_000);
-    const c = nthConference(number, Date.now() - 8 * DAY);
+    const c = nthConference(number, Date.now() - 15 * DAY);
     await insertConference(env.DB, c);
     const trigger = `hd_fail_${number}`;
     await env.DB.prepare(
@@ -123,7 +123,7 @@ describe("やり直しを待っている学会", () => {
 
   it("Durable Object が「まだ待つ」と答えたときも、その時刻まで呼ばない", async () => {
     const number = 900_000 + Math.floor(Math.random() * 90_000);
-    const c = nthConference(number, Date.now() - 8 * DAY);
+    const c = nthConference(number, Date.now() - 15 * DAY);
     await insertConference(env.DB, c);
     const trigger = `hd_wait_${number}`;
     await env.DB.prepare(

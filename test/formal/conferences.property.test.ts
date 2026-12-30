@@ -21,7 +21,7 @@
 //    insertConferenceIfAbsent（OR IGNORE、next_step_at の初期値）・nthConference・
 //    setNextStepAt、src/conferences/tools.ts の ensureConferences（overdueConferenceIds）、src/conferences/schedule.ts の stageAt・stageStarts。
 //    P1 の補助: advanceStage は、D1 の stage が from のときだけ 1 段階進め、そうでなければ何も変えない。
-//    日程の純粋関数（stageAt・stageStarts・scheduleError・weeklySchedule・nextMondayStart）も直接確かめる。
+//    日程の純粋関数（stageAt・stageStarts・scheduleError・defaultSchedule・nextMondayStart）も直接確かめる。
 //
 // P2 段階で道具を絞る: どんな正しい日程・今の段階・使える段階の組・now でも、stageGate が通すのは
 //    今の段階が使える段階に入っているときだけ。断るときは code "wrong_stage"、nextAvailableAt は
@@ -53,6 +53,7 @@ import {
   nthConference,
 } from "../../src/conferences/repo";
 import {
+  defaultSchedule,
   nextMondayStart,
   type Schedule,
   STAGE_LABELS,
@@ -60,7 +61,6 @@ import {
   scheduleError,
   stageAt,
   stageStarts,
-  weeklySchedule,
 } from "../../src/conferences/schedule";
 import { THEMES } from "../../src/conferences/themes";
 import { ensureConferences } from "../../src/conferences/tools";
@@ -473,7 +473,7 @@ async function runOps(
       if (!childChecked) {
         // 次の回は作られたときの時刻まで進み、次の段階にアラームが置かれる
         childChecked = true;
-        const cs = stageStarts(weeklySchedule(sessionEnd));
+        const cs = stageStarts(defaultSchedule(sessionEnd));
         const childStarts = [
           cs.call,
           cs.checking,
@@ -683,20 +683,22 @@ describe("P1 の補助: 日程の純粋関数", () => {
     );
   });
 
-  it("weeklySchedule: 月曜 0 時から、水 12 時・木・金・土・日（24 時間）・翌週の水。正しい日程になる", async () => {
+  it("defaultSchedule: 月曜 0 時から、翌週の水 12 時・木・金・土・日（24 時間）・翌々週の水。次の回は月曜 0 時に始まる（#100）", async () => {
     await fc.assert(
       fc.property(fc.integer({ min: -1e14, max: 1e14 }), (t) => {
         const monday = nextMondayStart(t);
-        const st = stageStarts(weeklySchedule(monday));
+        const st = stageStarts(defaultSchedule(monday));
         expect(st.call).toBe(monday);
-        expect(st.checking).toBe(monday + 2 * DAY + 12 * HOUR);
-        expect(st.review).toBe(monday + 3 * DAY);
-        expect(st.rebuttal).toBe(monday + 4 * DAY);
-        expect(st.decision).toBe(monday + 5 * DAY);
-        expect(st.session).toBe(monday + 6 * DAY);
-        expect(st.revision).toBe(monday + 7 * DAY);
-        expect(st.closed).toBe(monday + 9 * DAY);
-        expect(scheduleError(weeklySchedule(monday))).toBeNull();
+        expect(st.checking).toBe(monday + 9 * DAY + 12 * HOUR);
+        expect(st.review).toBe(monday + 10 * DAY);
+        expect(st.rebuttal).toBe(monday + 11 * DAY);
+        expect(st.decision).toBe(monday + 12 * DAY);
+        expect(st.session).toBe(monday + 13 * DAY);
+        expect(st.revision).toBe(monday + 14 * DAY);
+        expect(st.closed).toBe(monday + 16 * DAY);
+        // 次の回の募集は閉会（改訂の始まり）と同時で、これも月曜 0 時
+        expect(nextMondayStart(st.revision)).toBe(st.revision);
+        expect(scheduleError(defaultSchedule(monday))).toBeNull();
       }),
       { numRuns: 3000 },
     );

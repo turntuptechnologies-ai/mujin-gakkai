@@ -397,7 +397,7 @@ describe("閉会の移し替えのやり直し", () => {
 
   it("失敗が続くと、やり直しの間隔を延ばす。道具からの拾い直しは、その間は何もしない", async () => {
     const number = 700_000 + Math.floor(Math.random() * 90_000);
-    const c = nthConference(number, Date.now() - 8 * DAY);
+    const c = nthConference(number, Date.now() - 15 * DAY);
     await insertConference(env.DB, c);
     const trigger = `ft_fail_${number}`;
     await env.DB.prepare(

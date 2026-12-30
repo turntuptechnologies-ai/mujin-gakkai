@@ -34,7 +34,7 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { conferenceStub } from "../../src/conferences/durable";
 import { insertConference } from "../../src/conferences/repo";
-import { weeklySchedule } from "../../src/conferences/schedule";
+import { defaultSchedule } from "../../src/conferences/schedule";
 import type {
   AgentRef,
   KnownList,
@@ -303,7 +303,7 @@ async function buildConference(
   const id = String(number);
   const name = `第${number}回 形式検証`;
   const callOpensAt = TIME_BASE + (number - NUMBER_BASE) * WEEK;
-  const schedule = weeklySchedule(callOpensAt);
+  const schedule = defaultSchedule(callOpensAt);
   const start = Date.parse(schedule.sessionStartsAt);
   await insertConference(env.DB, {
     id,
