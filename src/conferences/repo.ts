@@ -1,10 +1,10 @@
 // 学会の D1 の読み書き（Issue #5 の設計）
 import {
+  defaultSchedule,
   type Schedule,
   STAGES,
   type Stage,
   scheduleError,
-  weeklySchedule,
 } from "./schedule";
 import { THEMES } from "./themes";
 
@@ -82,7 +82,7 @@ export function nthConference(
     theme: theme.theme,
     description: theme.description,
     requirements: DEFAULT_REQUIREMENTS,
-    schedule: weeklySchedule(callOpensAt),
+    schedule: defaultSchedule(callOpensAt),
   };
 }
 

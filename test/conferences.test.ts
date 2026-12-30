@@ -16,11 +16,11 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 let seq = 0;
-/** 今が改訂の始まりの 1 日後になる学会（日程は毎週の形） */
+/** 今が改訂の始まりの 1 日後になる学会（日程は既定の形） */
 function closedYesterday() {
   seq += 1;
   const number = 200_000 + seq * 100;
-  const callOpensAt = Date.now() - 8 * DAY; // 改訂の始まりは募集の 7 日後
+  const callOpensAt = Date.now() - 15 * DAY; // 改訂の始まりは募集の 14 日後
   return nthConference(number, callOpensAt);
 }
 
@@ -141,7 +141,7 @@ describe("読む道での段階の進め方", () => {
 
 describe("段階で道具を絞る", () => {
   it("アラームが遅れて、使える段階の始まりがもう過ぎていれば「まもなく」と返す", () => {
-    const c = nthConference(1, Date.now() - 4 * DAY); // 日程では反論の段階
+    const c = nthConference(1, Date.now() - 11 * DAY); // 日程では反論の段階
     const r = {
       id: c.id,
       number: c.number,

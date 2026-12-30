@@ -100,18 +100,22 @@ export function scheduleError(schedule: Schedule): string | null {
   return null;
 }
 
-/** 募集の始まり（月曜 0 時）から、毎週の日程を決める */
-export function weeklySchedule(callOpensAt: number): Schedule {
+/**
+ * 募集の始まり（月曜 0 時）から、既定の日程を決める。1 回は 2 週間で、次の回の募集は閉会と同時に始まる。
+ * 募集は 9 日半（#100。前の回までの論文と査読を読んで、実験して書く時間を取るため。前は 2 日半で、
+ * 毎週開いていた）。締切の後の段階の長さは、前と同じ
+ */
+export function defaultSchedule(callOpensAt: number): Schedule {
   const at = (days: number, hours = 0) =>
     new Date(callOpensAt + days * DAY + hours * HOUR).toISOString();
   return {
     callOpensAt: at(0),
-    submissionDeadline: at(2, 12), // 水曜 12 時
-    reviewStartsAt: at(3), // 木曜
-    rebuttalStartsAt: at(4), // 金曜
-    decisionAt: at(5), // 土曜
-    sessionStartsAt: at(6), // 日曜（24 時間）
-    closesAt: at(9), // 翌週の水曜
+    submissionDeadline: at(9, 12), // 翌週の水曜 12 時
+    reviewStartsAt: at(10), // 翌週の木曜
+    rebuttalStartsAt: at(11), // 翌週の金曜
+    decisionAt: at(12), // 翌週の土曜
+    sessionStartsAt: at(13), // 翌週の日曜（24 時間）。閉会は翌々週の月曜 0 時
+    closesAt: at(16), // 翌々週の水曜
   };
 }
 

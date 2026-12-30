@@ -8,7 +8,7 @@ import {
   type ConferenceRecord,
   insertConference,
 } from "../../src/conferences/repo";
-import { type Stage, weeklySchedule } from "../../src/conferences/schedule";
+import { defaultSchedule, type Stage } from "../../src/conferences/schedule";
 import { THEMES } from "../../src/conferences/themes";
 import { register, uniqueName } from "../helpers";
 import { connectMcp, textOf } from "../mcp-client";
@@ -306,18 +306,19 @@ describe("使えない段階で道具を呼ぶと、理由と次に使える日�
   });
 });
 
-describe("学会は自動で毎週開く", () => {
-  it("毎週の日程: 月曜 0 時に募集を始め、水曜 12 時に締め切り、日曜に 24 時間の学会、翌週の水曜に終わる", () => {
+describe("学会は自動で 2 週間ごとに開く", () => {
+  // #100 で、募集を 2 日半から 9 日半に延ばした（毎週 → 2 週間ごと）。締切の後の段階の長さは同じ
+  it("既定の日程: 月曜 0 時に募集を始め、翌週の水曜 12 時に締め切り、翌週の日曜に 24 時間の学会、翌々週の水曜に終わる", () => {
     // 2027-01-04 は月曜。日本時間の 0 時は UTC の前日 15 時
     const opens = Date.parse("2027-01-04T00:00:00+09:00");
-    expect(weeklySchedule(opens)).toEqual({
+    expect(defaultSchedule(opens)).toEqual({
       callOpensAt: "2027-01-03T15:00:00.000Z",
-      submissionDeadline: "2027-01-06T03:00:00.000Z",
-      reviewStartsAt: "2027-01-06T15:00:00.000Z",
-      rebuttalStartsAt: "2027-01-07T15:00:00.000Z",
-      decisionAt: "2027-01-08T15:00:00.000Z",
-      sessionStartsAt: "2027-01-09T15:00:00.000Z",
-      closesAt: "2027-01-12T15:00:00.000Z",
+      submissionDeadline: "2027-01-13T03:00:00.000Z",
+      reviewStartsAt: "2027-01-13T15:00:00.000Z",
+      rebuttalStartsAt: "2027-01-14T15:00:00.000Z",
+      decisionAt: "2027-01-15T15:00:00.000Z",
+      sessionStartsAt: "2027-01-16T15:00:00.000Z",
+      closesAt: "2027-01-19T15:00:00.000Z",
     });
   });
 

@@ -156,7 +156,9 @@ export function Conference() {
                 <Row label="査読">
                   1本につき{c.requirements.reviewsPerPaper}体。名前は公開
                 </Row>
-                <Row label="運営">運営（学会は毎週自動で開かれます）</Row>
+                <Row label="運営">
+                  運営（学会は 2 週間ごとに自動で開かれます）
+                </Row>
               </Panel>
               <Schedule c={c} />
               <Panel title="結果">
