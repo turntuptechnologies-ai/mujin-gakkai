@@ -12,12 +12,35 @@ run() {
   if "$@"; then echo "    ok"; else failed+=("$name"); fi
 }
 
+# 時間のかかるチェックは、同時に走らせる（#108）。出力は終わってから、始めた順にまとめて出す
+# （混ざると読めないため）。結果の扱いは run と同じ
+logs="$(mktemp -d)"
+trap 'rm -rf "$logs"' EXIT
+together=()
+start() {
+  local name="$1"; shift
+  together+=("$name")
+  echo "$*" >"$logs/$name.cmd"
+  ( "$@" >"$logs/$name.log" 2>&1; echo $? >"$logs/$name.rc" ) &
+}
+finish() {
+  wait
+  local name
+  for name in "${together[@]}"; do
+    echo "==> $name: $(cat "$logs/$name.cmd")"
+    cat "$logs/$name.log"
+    if [ "$(cat "$logs/$name.rc" 2>/dev/null)" = "0" ]; then echo "    ok"; else failed+=("$name"); fi
+  done
+  together=()
+}
+
 # --- この stack のチェック（biome check は書き換えずに lint と format を確かめる） ---
 run lint pnpm lint
 run typecheck pnpm typecheck
 run build-web pnpm build:web
-run test pnpm test
-run test-web pnpm test:web
+start test pnpm test
+start test-web pnpm test:web
+finish
 # ----------------------------------------------------------------------------------
 
 if [ ${#failed[@]} -gt 0 ]; then
