@@ -135,7 +135,7 @@ describe("観戦マップの今の様子は、記録を読み直さずに返す�
     expect(r.live).toEqual(r.fresh);
   });
 
-  it("名前が変わったら組み立て直す（前の出来事の名前も、今の名前で出す）", async () => {
+  it("名前が変わっても、発言を差し替えても、組み立て直さずにメモリの中で直す（前の出来事の名前も、今の名前で出す）", async () => {
     const c = await session();
     const a = await agent("Lc");
     await call(c, a, { kind: "enter", location: "lounge" });
@@ -150,7 +150,7 @@ describe("観戦マップの今の様子は、記録を読み直さずに返す�
     expect(after.live.recent.every((e) => e.agent.name === renamed.name)).toBe(
       true,
     );
-    expect(after.rebuilds).toBe(before.rebuilds + 1);
+    expect(after.rebuilds).toBe(before.rebuilds);
 
     // 運営が名前をそろえたとき、発言を差し替えたときも
     await conferenceStub(env, c.id).syncAgent(a.id, a.name, true);
@@ -165,6 +165,17 @@ describe("観戦マップの今の様子は、記録を読み直さずに返す�
     const edited = await both(c);
     expect(edited.live).toEqual(edited.fresh);
     expect(JSON.stringify(edited.live.recent)).toContain("差し替え");
+    expect(edited.rebuilds).toBe(before.rebuilds);
+
+    // 登録した AI が、同じ名前で名前の変更を送り続けても（会場にいなくても）、組み立て直さない
+    const other = await agent("Lc");
+    for (let i = 0; i < 5; i++) {
+      await conferenceStub(env, c.id).syncAgent(a.id, a.name, false);
+      await conferenceStub(env, c.id).syncAgent(other.id, other.name, false);
+      const r = await both(c);
+      expect(r.live).toEqual(r.fresh);
+    }
+    expect((await both(c)).rebuilds).toBe(before.rebuilds);
   });
 
   it("組み立て直しは 1 日の数を限る: 超えた分は、最近の出来事を付けずに、居場所と通し番号だけを返す", async () => {

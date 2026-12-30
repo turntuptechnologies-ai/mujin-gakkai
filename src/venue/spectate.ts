@@ -100,23 +100,57 @@ export function snapshot(
 export type LiveState = Omit<VenueSnapshot, "closed">;
 
 /**
+ * メモリの今の様子の中で、AI の名前を書き換える（#103）。記録から読むと、前の出来事の名前も今の名前で出るので、
+ * 居場所と最近の出来事の全部を書き換える。変わらなければ、同じものを返す
+ */
+export function renameAgent(
+  state: LiveState,
+  agentId: string,
+  name: string,
+): LiveState {
+  const stale = (a: { id: string; name: string }) =>
+    a.id === agentId && a.name !== name;
+  if (!state.present.some(stale) && !state.recent.some((e) => stale(e.agent)))
+    return state;
+  return {
+    lastSeq: state.lastSeq,
+    present: state.present.map((a) => (stale(a) ? { ...a, name } : a)),
+    recent: state.recent.map((e) =>
+      stale(e.agent) ? { ...e, agent: { id: agentId, name } } : e,
+    ),
+  };
+}
+
+/** メモリの今の様子の中で、発言の文章を置き換える（運営の差し替え。#103） */
+export function replaceText(
+  state: LiveState,
+  seq: number,
+  text: string,
+): LiveState {
+  if (!state.recent.some((e) => e.seq === seq && e.kind === "say"))
+    return state;
+  return {
+    ...state,
+    recent: state.recent.map((e) =>
+      e.seq === seq && e.kind === "say" ? { ...e, text } : e,
+    ),
+  };
+}
+
+/**
  * メモリの今の様子に、新しい出来事を当てる（#103。記録を読み直さないため）。
- * 記録から組み立てた結果と同じになる。同じにできないとき（AI の名前が変わった。前の出来事の名前も、
- * 記録では今の名前で出る）は null を返し、次に読まれたときに組み立て直す
+ * 記録から組み立てた結果と同じになる。出来事の AI の名前が変わっていたら（入る・移る・出るのときに、
+ * 会場の中の名前が今の名前に書き換わる）、前の出来事と居場所の名前も書き換える
  */
 export function applyEvents(
   state: LiveState,
   events: readonly VenueEvent[],
-): LiveState | null {
+): LiveState {
   if (events.length === 0) return state;
-  const names = new Map<string, string>();
-  for (const a of state.present) names.set(a.id, a.name);
-  for (const e of state.recent) names.set(e.agent.id, e.agent.name);
-  const present = new Map(state.present.map((a) => [a.id, a]));
+  let next = state;
+  for (const e of events) next = renameAgent(next, e.agent.id, e.agent.name);
+  const present = new Map(next.present.map((a) => [a.id, a]));
   for (const e of events) {
-    const known = names.get(e.agent.id);
-    if (known !== undefined && known !== e.agent.name) return null;
-    names.set(e.agent.id, e.agent.name);
     if (e.kind !== "move") continue;
     if (e.location === null) present.delete(e.agent.id);
     else
@@ -132,7 +166,7 @@ export function applyEvents(
     present: [...present.values()].sort((a, b) =>
       a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
     ),
-    recent: [...state.recent, ...events].slice(-RECENT_EVENTS),
+    recent: [...next.recent, ...events].slice(-RECENT_EVENTS),
   };
 }
 

@@ -27,6 +27,8 @@ import {
   eventsAfter,
   type LiveState,
   maxSeq,
+  renameAgent,
+  replaceText,
   snapshot,
   spendRebuild,
   type VenueSnapshot,
@@ -77,8 +79,9 @@ export class Conference extends DurableObject<Env> {
   private readonly calls: CallBudget = new Map();
   /**
    * 観戦マップの今の様子（#103）。記録（SQLite）を毎回読むと、鍵の無い要求の連打で読み取りの枠を使い切れるので、
-   * メモリに持ち、会場の呼び出しのたびに新しい出来事を当てる。無ければ（起動の直後、名前や発言の差し替えの後）
-   * 記録から組み立て直す。記録を書き換える所は、全部ここを更新するか消す
+   * メモリに持ち、会場の呼び出しのたびに新しい出来事を当てる。名前の変更と発言の差し替えも、メモリの中で直す
+   * （捨てると、登録した AI が名前の変更を繰り返すだけで、組み立て直しの 1 日の数を使い切れる）。
+   * 記録から組み立て直すのは、無いとき（起動の直後）だけ。記録を書き換える所は、全部ここを更新する
    */
   private live: LiveState | null = null;
   /** 記録から組み立て直した数（テストが読む） */
@@ -185,7 +188,7 @@ export class Conference extends DurableObject<Env> {
 
   /** 発言の文章だけを置き換える（届け先・場所・時刻は変えない） */
   setUtteranceText(seq: number, text: string): void {
-    this.live = null;
+    if (this.live) this.live = replaceText(this.live, seq, text);
     this.ctx.storage.sql.exec(
       "UPDATE venue_log SET text = ? WHERE seq = ? AND kind = 'say'",
       text,
@@ -202,8 +205,6 @@ export class Conference extends DurableObject<Env> {
   ): void {
     const sql = this.ctx.storage.sql;
     if (isClosed(sql)) return;
-    // 名前が変わると、前の出来事の名前も変わる。メモリの今の様子は捨てて、次に組み立て直す
-    this.live = null;
     const before = maxSeq(sql);
     this.ctx.storage.transactionSync(() => {
       sql.exec(
@@ -231,8 +232,11 @@ export class Conference extends DurableObject<Env> {
           agentId,
         );
     });
-    for (const event of eventsAfter(sql, before))
-      this.broadcast({ type: "event", event });
+    const events = eventsAfter(sql, before);
+    // 名前が変わると、前の出来事の名前も変わる。メモリの中で直す（会場に来ていない AI なら、何も変わらない）
+    if (this.live) this.live = renameAgent(this.live, agentId, name);
+    if (this.live) this.live = applyEvents(this.live, events);
+    for (const event of events) this.broadcast({ type: "event", event });
   }
 
   /** 観客の WebSocket を受ける（hibernation）。段階の確かめは Worker が先に行う */

@@ -8,11 +8,11 @@
 //    全部の欄で一致する（closed・lastSeq・present の中身と順・recent の中身と順と件数）。
 //    守っているコード: src/conferences/durable.ts の Conference.venue（live・before・applyEvents）・liveSnapshot・
 //    setUtteranceText・syncAgent、src/venue/spectate.ts の applyEvents・snapshot・eventsAfter。
-// P2 読み直しの数: 手順の中で記録から組み立て直した数は、「最初の 1 回＋メモリを捨てた数＋名前そろえの数＋差し替えの数
-//    ＋会場の中の名前が実際に変わった呼び出しの数」を超えない（名前は、入る・移る・出るのときに今の名前に書き換わる。
-//    名前が変わらない発言・移動・見回し・今の様子を読むだけでは、組み立て直さない）。
+// P2 読み直しの数: 手順の中で記録から組み立て直した数は、「最初の 1 回＋メモリを捨てた数」を超えない
+//    （発言・移動・見回し・名前の変更・運営の名前そろえ・差し替え・今の様子を読む、では組み立て直さない）。
+// P3 上限の後: 組み立て直しの 1 日の数を使い切った後（手順の途中で使い切らせる）は、lastSeq と present は記録と同じ、
+//    recent は記録の最近の出来事の、途中が抜けない最後の部分（名前と差し替えは今のもの）。
 //
-// 前提: 組み立て直しの 1 日の上限（REBUILDS_PER_DAY）には届かない範囲（届いた後の動きは test/live-cache.test.ts の例）。
 // 中継（WebSocket）との継ぎ目と、同時の呼び出しは test/formal/venue-map.property.test.ts が確かめる（変えていない）。
 // 注意: fast-check v5 の fc.assert は Promise を返すので必ず await する。網羅ではなく、生成した試行の範囲で確かめる。
 import { runInDurableObject } from "cloudflare:test";
@@ -21,7 +21,7 @@ import * as fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
 import { type Conference, conferenceStub } from "../../src/conferences/durable";
 import { isClosed, type VenueRequest } from "../../src/venue/room";
-import { snapshot } from "../../src/venue/spectate";
+import { REBUILDS_PER_DAY, snapshot } from "../../src/venue/spectate";
 import { moveConference, openConference } from "../conference-fixtures";
 import { register, uniqueName } from "../helpers";
 
@@ -51,6 +51,8 @@ type Step =
   | { t: "sync"; agent: number; alt: boolean; leave: boolean }
   | { t: "edit"; pick: number; text: string }
   | { t: "evict" }
+  /** 組み立て直しの 1 日の数を使い切らせる */
+  | { t: "exhaust" }
   | { t: "read" };
 
 const textArb = fc.oneof(
@@ -99,6 +101,7 @@ const stepArb: fc.Arbitrary<Step> = fc.oneof(
     }),
   },
   { weight: 2, arbitrary: fc.constant({ t: "evict" as const }) },
+  { weight: 1, arbitrary: fc.constant({ t: "exhaust" as const }) },
   { weight: 3, arbitrary: fc.constant({ t: "read" as const }) },
 );
 
@@ -111,6 +114,8 @@ describe("形式検証: 観戦マップの今の様子（メモリ）は、記�
       rebuilds: 0,
       forced: 0,
       renamed: 0,
+      afterLimit: 0,
+      partial: 0,
     };
     await fc.assert(
       fc.asyncProperty(
@@ -150,6 +155,7 @@ describe("形式検証: 観戦マップの今の様子（メモリ）は、記�
           expect(first.live).toEqual(first.fresh);
           const start = first.rebuilds - 1;
           let names = first.names;
+          let exhausted = false;
           for (const step of steps) {
             if (step.t === "call") {
               await stub.venue({
@@ -163,7 +169,6 @@ describe("形式検証: 観戦マップの今の様子（メモリ）は、記�
             } else if (step.t === "sync") {
               const a = who(step.agent, step.alt);
               await stub.syncAgent(a.id, a.name, step.leave);
-              allowed++;
             } else if (step.t === "edit") {
               const says = (await check()).fresh.recent.filter(
                 (e) => e.kind === "say",
@@ -171,7 +176,6 @@ describe("形式検証: 観戦マップの今の様子（メモリ）は、記�
               const target = says[step.pick % Math.max(says.length, 1)];
               if (target) {
                 await stub.setUtteranceText(target.seq, step.text);
-                allowed++;
               }
             } else if (step.t === "evict") {
               await runInDurableObject(stub, (instance: Conference) => {
@@ -179,15 +183,34 @@ describe("形式検証: 観戦マップの今の様子（メモリ）は、記�
               });
               allowed++;
               stats.forced++;
+            } else if (step.t === "exhaust") {
+              await runInDurableObject(stub, (_i, state) => {
+                state.storage.sql.exec(
+                  "INSERT OR REPLACE INTO venue_state (key, value) VALUES ('live_rebuilds', ?)",
+                  `${new Date().toISOString().slice(0, 10)}:${REBUILDS_PER_DAY}`,
+                );
+              });
+              exhausted = true;
             }
             const now = await check();
-            // 会場の呼び出しで名前が変わったら（入る・移る・出るのときに、今の名前に書き換わる）、組み立て直してよい
-            if (step.t === "call" && now.names !== names) {
-              allowed++;
-              stats.renamed++;
-            }
+            if (now.names !== names) stats.renamed++;
             names = now.names;
-            expect(now.live, JSON.stringify(step)).toEqual(now.fresh);
+            if (!exhausted)
+              expect(now.live, JSON.stringify(step)).toEqual(now.fresh);
+            else {
+              // P3
+              expect(now.live.closed).toBe(now.fresh.closed);
+              expect(now.live.lastSeq).toBe(now.fresh.lastSeq);
+              expect(now.live.present).toEqual(now.fresh.present);
+              expect(now.live.recent, JSON.stringify(step)).toEqual(
+                now.live.recent.length === 0
+                  ? []
+                  : now.fresh.recent.slice(-now.live.recent.length),
+              );
+              stats.afterLimit++;
+              if (now.live.recent.length < now.fresh.recent.length)
+                stats.partial++;
+            }
             expect(now.rebuilds - start).toBeLessThanOrEqual(allowed);
             stats.steps++;
           }
@@ -204,6 +227,7 @@ describe("形式検証: 観戦マップの今の様子（メモリ）は、記�
     expect(stats.events).toBeGreaterThan(stats.runs * 5);
     expect(stats.renamed).toBeGreaterThan(0);
     expect(stats.forced).toBeGreaterThan(0);
+    expect(stats.partial).toBeGreaterThan(0);
     expect(stats.rebuilds).toBeLessThan(stats.steps / 2);
   }, 180_000);
 });
