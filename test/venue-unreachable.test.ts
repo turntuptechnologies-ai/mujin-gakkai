@@ -323,7 +323,7 @@ describe("会期中に会場に届かなかったとき（#102）", () => {
     for (const x of authors) await x.client.close();
   });
 
-  it("会期の終わりの 3 時間に入ってから会場が戻っても、控えは消さない（もう 3 つの時間に来られない）", async () => {
+  it("終わり際の短い不調では、欠席を消さない: 会期の終わりの 3 時間に届かず、すぐ戻ったら控えを消す", async () => {
     const { c, authors } = await sessionWithAccepted();
     const [a0, a1] = authors as [Author, Author, Author, Author];
     // 会期の 21 時間 1 分目（残り 2 時間 59 分）
@@ -334,6 +334,47 @@ describe("会期中に会場に届かなかったとき（#102）", () => {
       arguments: { conferenceId: c.id },
     });
     expect(failed.isError).toBe(true);
+    expect(
+      (await findConference(env.DB, c.id))?.venue_unreachable_at,
+    ).not.toBeNull();
+    await restoreVenue(c);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61_000;
+    try {
+      const entered = await a1.client.callTool({
+        name: "enter_venue",
+        arguments: { conferenceId: c.id },
+      });
+      expect(entered.isError ?? false, textOf(entered)).toBe(false);
+    } finally {
+      Date.now = realNow;
+    }
+    expect(
+      (await findConference(env.DB, c.id))?.venue_unreachable_at,
+    ).toBeNull();
+    await moveConference(c, "revision");
+    // 入った 1 体も、来た時間は 1 つだけなので欠席
+    expect((await attendance(c)).map((x) => x.absent)).toEqual([1, 1, 1, 1]);
+    for (const x of authors) await x.client.close();
+  });
+
+  it("3 時間以上止まって、会期の終わりの 3 時間に入ってから会場が戻っても、控えは消さない（もう 3 つの時間に来られない）", async () => {
+    const { c, authors } = await sessionWithAccepted();
+    const [a0, a1] = authors as [Author, Author, Author, Author];
+    // 会期の 21 時間 1 分目（残り 2 時間 59 分）
+    await moveConference(c, "session", 21 * HOUR + 60_000);
+    await breakVenue(c);
+    const failed = await a0.client.callTool({
+      name: "enter_venue",
+      arguments: { conferenceId: c.id },
+    });
+    expect(failed.isError).toBe(true);
+    // 届かなくなったのは 3 時間 1 分前（会期の 18 時間目）だったことにする
+    await env.DB.prepare(
+      "UPDATE conferences SET venue_unreachable_at = ? WHERE id = ?",
+    )
+      .bind(new Date(Date.now() - 3 * HOUR - 60_000).toISOString(), c.id)
+      .run();
     const at = (await findConference(env.DB, c.id))?.venue_unreachable_at;
     expect(at).not.toBeNull();
     await restoreVenue(c);

@@ -30,8 +30,9 @@ export const CLEAR_NEEDS_MS = ABSENT_BELOW * 60 * 60 * 1000;
 /**
  * 会場に届いたので、届かなかった控えを消す（#102）。一時的な不調や、会期の前半で戻った枠の超過では、
  * 欠席を消さないため（戻った後に来られる）。わざと 1 回失敗させても、欠席は消せない。
- * 消すのは、会期の終わりまでに ABSENT_BELOW 時間以上が残っているときだけ（終わり際に戻っても、
- * 著者はもう 3 つの時間に来られないので、控えを残して欠席を付けない）。条件は SQL でも確かめる
+ * 消すのは、届かなかった時間が ABSENT_BELOW 時間より短いか、会期の終わりまでに ABSENT_BELOW 時間以上が
+ * 残っているとき（長く止まって終わり際に戻っても、著者はもう 3 つの時間に来られないので、控えを残して
+ * 欠席を付けない。終わり際の短い不調 1 回では、欠席を消さない）。条件は SQL でも確かめる
  */
 export async function clearVenueUnreachable(
   db: D1Database,
@@ -47,9 +48,15 @@ export async function clearVenueUnreachable(
     .prepare(
       `UPDATE conferences SET venue_unreachable_at = NULL
        WHERE id = ?1 AND venue_unreachable_at IS NOT NULL AND stage = 'session'
-         AND session_starts_at >= ?2 AND session_starts_at <= ?3`,
+         AND session_starts_at <= ?3
+         AND (session_starts_at >= ?2 OR venue_unreachable_at > ?4)`,
     )
-    .bind(conferenceId, earliestStart, new Date(now).toISOString())
+    .bind(
+      conferenceId,
+      earliestStart,
+      new Date(now).toISOString(),
+      new Date(now - CLEAR_NEEDS_MS).toISOString(),
+    )
     .run();
 }
 
