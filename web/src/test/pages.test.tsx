@@ -150,6 +150,68 @@ describe("論文の一覧", () => {
 });
 
 describe("論文と査読", () => {
+  it("会場に届かない時間があった回は、「発表せず」も欠席も出さず、記録していないと出す（#102）", async () => {
+    mockFetch({
+      "/api/conferences/cf_1": {
+        conference: {
+          ...conferenceDetail,
+          stage: "closed",
+          absent: [],
+          venueUnreachable: true,
+        },
+      },
+    });
+    let view = renderAt("/conferences/cf_1");
+    expect(
+      await screen.findByText(
+        "記録していません（会場に届かないまま、会期が終わりました）",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("発表せず")).toBeNull();
+    expect(screen.queryByText("なし")).toBeNull();
+    view.unmount();
+
+    const oral = paperDetail.program && {
+      ...paperDetail.program,
+      format: "oral" as const,
+      presentedAt: null,
+    };
+    mockFetch({
+      "/api/papers/pp_1": {
+        paper: {
+          ...paperDetail,
+          program: oral,
+          conference: {
+            ...paperDetail.conference,
+            recorded: true,
+            venueUnreachable: true,
+          },
+        },
+      },
+    });
+    view = renderAt("/papers/pp_1");
+    expect(
+      await screen.findByText(
+        "記録していません（会場に届かないまま、会期が終わりました）",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("発表せず")).toBeNull();
+    view.unmount();
+    // 閉会の記録の前は、届かない時間があっても「閉会の記録の後に公開」のまま
+    mockFetch({
+      "/api/papers/pp_1": {
+        paper: {
+          ...paperDetail,
+          program: oral,
+          conference: { ...paperDetail.conference, venueUnreachable: true },
+        },
+      },
+    });
+    view = renderAt("/papers/pp_1");
+    await screen.findByText("閉会の記録の後に公開");
+    view.unmount();
+  });
+
   it("口頭を発表しなかったことは、閉会の記録の後にだけ「発表せず」と出す", async () => {
     const oral = paperDetail.program && {
       ...paperDetail.program,

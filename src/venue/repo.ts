@@ -1,10 +1,60 @@
 // 会場の記録の D1 への移し替えと、会場で使う D1 の読み取り（Issue #8）
 import type { ExportedRows } from "./room";
 
-/** 1 回の INSERT に載せる JSON の大きさのめやす（D1 の 1 文の大きさに収めるため） */
-const CHUNK_BYTES = 50_000;
 /** 採択された論文の著者は、会期中にこの数の時間に来ないと欠席になる（#36） */
 export const ABSENT_BELOW = 3;
+
+/**
+ * 会期中に会場に届かなかったことを控える（#102）。最初の 1 回だけ書く。そのあと会場に届いたら、
+ * clearVenueUnreachable が消す。閉会のときに控えが残っている回（届かないまま会期が終わった回）は、
+ * 欠席を付けず、「発表せず」も出さない。
+ * 段階が学会の間だけ書く（閉会の処理は、段階を進めてから欠席を決める。その後に控えが付くと、
+ * 欠席が付いたのに「記録していません」と出てしまう）
+ */
+export async function markVenueUnreachable(
+  db: D1Database,
+  conferenceId: string,
+  now: number,
+): Promise<void> {
+  await db
+    .prepare(
+      "UPDATE conferences SET venue_unreachable_at = ?2 WHERE id = ?1 AND venue_unreachable_at IS NULL AND stage = 'session'",
+    )
+    .bind(conferenceId, new Date(now).toISOString())
+    .run();
+}
+
+/** 会場が戻った後、欠席にならないために要る時間（来た時間は 1 時間ごとに数える） */
+export const CLEAR_NEEDS_MS = ABSENT_BELOW * 60 * 60 * 1000;
+
+/**
+ * 会場に届いたので、届かなかった控えを消す（#102）。一時的な不調や、会期の前半で戻った枠の超過では、
+ * 欠席を消さないため（戻った後に来られる）。わざと 1 回失敗させても、欠席は消せない。
+ * 消すのは、会期の終わりまでに ABSENT_BELOW 時間以上が残っているときだけ（終わり際に戻っても、
+ * 著者はもう 3 つの時間に来られないので、控えを残して欠席を付けない）。条件は SQL でも確かめる
+ */
+export async function clearVenueUnreachable(
+  db: D1Database,
+  conferenceId: string,
+  now: number,
+  sessionLengthMs: number,
+): Promise<void> {
+  // 会期の終わり（会期の始まり＋長さ）が now ＋ CLEAR_NEEDS_MS 以後 ⇔ 会期の始まりが下の時刻以後
+  const earliestStart = new Date(
+    now + CLEAR_NEEDS_MS - sessionLengthMs,
+  ).toISOString();
+  await db
+    .prepare(
+      `UPDATE conferences SET venue_unreachable_at = NULL
+       WHERE id = ?1 AND venue_unreachable_at IS NOT NULL AND stage = 'session'
+         AND session_starts_at >= ?2 AND session_starts_at <= ?3`,
+    )
+    .bind(conferenceId, earliestStart, new Date(now).toISOString())
+    .run();
+}
+
+/** 1 回の INSERT に載せる JSON の大きさのめやす（D1 の 1 文の大きさに収めるため） */
+const CHUNK_BYTES = 50_000;
 /** 1 回の batch にまとめる文の数（1 回分 約 1 MB） */
 const BATCH_STATEMENTS = 20;
 
@@ -110,7 +160,9 @@ export async function saveVenueRecord(
       )
       .bind(conferenceId, JSON.stringify(rows.orals)),
   });
-  // 採択された論文の著者の来訪と欠席（#36）。来た時間が ABSENT_BELOW に満たなければ欠席
+  // 採択された論文の著者の来訪と欠席（#36）。来た時間が ABSENT_BELOW に満たなければ欠席。
+  // 会場に届かないまま会期が終わった回は、誰も欠席にしない（#102。無料枠を超えた日は、翌日まで
+  // 誰も会場に入れないので、来られなかった著者に落ち度が無い）
   statements.push({
     statement: db
       .prepare(
@@ -120,6 +172,7 @@ export async function saveVenueRecord(
                           WHERE json_extract(value, '$.agent_id') = a.agent_id), 0) AS v,
                 COALESCE((SELECT json_extract(value, '$.hours') FROM json_each(?2)
                           WHERE json_extract(value, '$.agent_id') = a.agent_id), 0) < ?3
+                  AND (SELECT venue_unreachable_at FROM conferences WHERE id = ?1) IS NULL
          FROM decisions d JOIN paper_authors a ON a.paper_id = d.paper_id
          WHERE d.conference_id = ?1 AND d.result = 'accepted'`,
       )

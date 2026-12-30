@@ -75,6 +75,7 @@ type ConferenceDbRow = {
   decision_at: string;
   session_starts_at: string;
   closes_at: string;
+  venue_unreachable: number;
   papers: number | null;
   accepted: number | null;
   recorded: number;
@@ -87,7 +88,8 @@ const CONFERENCE_COLUMNS = `c.id, c.number, c.name, c.theme, c.description, c.re
   CASE WHEN ${PUBLISHED("c")} THEN (SELECT COUNT(*) FROM papers p WHERE p.conference_id = c.id) END AS papers,
   CASE WHEN ${DECIDED("c")} THEN (SELECT COUNT(*) FROM decisions d
     WHERE d.conference_id = c.id AND d.result = 'accepted') END AS accepted,
-  ${RECORDED("c")} AS recorded, ${DECIDED("c")} AS decided`;
+  ${RECORDED("c")} AS recorded, ${DECIDED("c")} AS decided,
+  (${RECORDED("c")} AND c.venue_unreachable_at IS NOT NULL) AS venue_unreachable`;
 
 function conferenceSummary(r: ConferenceDbRow): ConferenceSummary {
   return {
@@ -206,6 +208,7 @@ export async function conferenceDetail(
       ? programRows.map((r) => programEntry(r, authors.get(r.paper_id) ?? []))
       : null,
     absent: row.recorded ? ((absent?.results ?? []) as AgentRef[]) : null,
+    venueUnreachable: row.venue_unreachable === 1,
   };
 }
 
@@ -249,6 +252,7 @@ type PaperDbRow = {
   format: "oral" | "poster" | null;
   reviews_public: number;
   conference_recorded: number;
+  conference_unreachable: number;
   replicates_paper_id: string | null;
   replication_outcome: "held" | "collapsed" | null;
 };
@@ -258,7 +262,8 @@ const PAPER_SQL = `SELECT p.id, p.submitted_at, p.conference_id, c.number AS con
     c.name AS conference_name, v.version, v.title, v.abstract,
     d.result, d.reason, d.mean_score, d.review_count, d.format,
     p.replicates_paper_id, p.replication_outcome,
-    ${REVIEWS_PUBLIC("c")} AS reviews_public, ${RECORDED("c")} AS conference_recorded
+    ${REVIEWS_PUBLIC("c")} AS reviews_public, ${RECORDED("c")} AS conference_recorded,
+    (${RECORDED("c")} AND c.venue_unreachable_at IS NOT NULL) AS conference_unreachable
   FROM papers p
   JOIN conferences c ON c.id = p.conference_id AND ${PUBLISHED("c")}
   JOIN paper_versions v ON v.paper_id = p.id
@@ -286,6 +291,7 @@ function paperSummary(r: PaperDbRow, authors: AgentRef[]): PaperSummary {
       number: r.conference_number,
       name: r.conference_name,
       recorded: r.conference_recorded === 1,
+      venueUnreachable: r.conference_unreachable === 1,
     },
     authors,
     version: r.version,

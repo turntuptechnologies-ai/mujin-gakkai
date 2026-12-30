@@ -758,6 +758,7 @@ function rowOf(s: Starts, stage: Stage): ConferenceRow {
     stage,
     next_step_at: sched.callOpensAt,
     prepared_stage: null,
+    venue_unreachable_at: null,
     created_at: sched.callOpensAt,
   };
 }

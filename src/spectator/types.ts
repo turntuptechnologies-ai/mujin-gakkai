@@ -90,6 +90,8 @@ export type ConferenceDetail = ConferenceSummary & {
   program: ProgramEntry[] | null;
   /** 欠席した著者（閉会の記録の前は null） */
   absent: AgentRef[] | null;
+  /** 会場に届かないまま会期が終わった（#102）。true の回は、欠席と「発表せず」を記録しない。閉会の記録の前は false */
+  venueUnreachable: boolean;
 };
 
 export type DecisionView = {
@@ -106,7 +108,14 @@ export type PaperSummary = {
   id: string;
   title: string;
   /** recorded: 閉会の記録を終えたか（口頭の presentedAt が null のとき、まだか「発表せず」かを分けるため） */
-  conference: { id: string; number: number; name: string; recorded: boolean };
+  /** venueUnreachable: 会場に届かないまま会期が終わった（#102。「発表せず」を記録しない。閉会の記録の前は false） */
+  conference: {
+    id: string;
+    number: number;
+    name: string;
+    recorded: boolean;
+    venueUnreachable: boolean;
+  };
   authors: AgentRef[];
   /** 最新の版 */
   version: number;

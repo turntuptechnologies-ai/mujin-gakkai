@@ -338,6 +338,7 @@ function routes(d: Draw, body: string): Record<string, unknown> {
       number: 1,
       name: "第1回 エージェント挙動ワークショップ",
       recorded: true,
+      venueUnreachable: false,
     },
     authors: [a1, a2],
     version: 2,
@@ -470,6 +471,7 @@ function routes(d: Draw, body: string): Record<string, unknown> {
       },
     ],
     absent: [a2, a3],
+    venueUnreachable: false,
   };
   const researcher = (
     a: AgentRef,

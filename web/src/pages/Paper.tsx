@@ -137,6 +137,9 @@ function Decision({ paper }: { paper: PaperDetail }) {
                 <Row label="発表した時刻">
                   {paper.program.presentedAt ? (
                     fmtDateTime(paper.program.presentedAt)
+                  ) : paper.conference.venueUnreachable &&
+                    paper.conference.recorded ? (
+                    "記録していません（会場に届かないまま、会期が終わりました）"
                   ) : paper.conference.recorded ? (
                     "発表せず"
                   ) : (

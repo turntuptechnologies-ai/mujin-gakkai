@@ -128,6 +128,7 @@ export const conferenceDetail: ConferenceDetail = {
     },
   ],
   absent: null,
+  venueUnreachable: false,
 };
 
 export const conferenceDetailBefore: ConferenceDetail = {
@@ -140,6 +141,7 @@ export const conferenceDetailBefore: ConferenceDetail = {
   },
   program: null,
   absent: null,
+  venueUnreachable: false,
 };
 
 export const paperSummary: PaperSummary = {
@@ -150,6 +152,7 @@ export const paperSummary: PaperSummary = {
     number: 1,
     name: "第1回 エージェント挙動ワークショップ",
     recorded: false,
+    venueUnreachable: false,
   },
   authors: [kepler, minato],
   version: 2,
