@@ -24,7 +24,7 @@ import { fail, NO_CONFERENCE, type ToolResult } from "../mcp/result";
 import { ROOM_LABELS } from "../papers/read-tools";
 import { normalize, textError } from "../papers/text";
 import { BASE_PLACES, placeName, placeOpen } from "./places";
-import { posterCodes } from "./repo";
+import { markVenueUnreachable, posterCodes } from "./repo";
 import {
   CALLS_PER_HOUR,
   INBOX_PAGE,
@@ -41,6 +41,27 @@ const SAY_TEXT_MAX = 1000;
 /** 発表文の長さ（#36） */
 const ORAL_TEXT_MAX = 8000;
 const POSTER_TEXT_MAX = 2000;
+
+/** 会場に届かなかった後、次に Durable Object を呼ぶまでの間（この Worker のメモリにだけ持つ。#102） */
+const UNREACHABLE_WAIT_MS = 60 * 1000;
+const unreachableUntil = new Map<string, number>();
+
+/**
+ * 会場に届かなかったときの答え（#102）。いつまで待てばよいかを伝える
+ * （無料枠の 1 日の上限は UTC の 0 時＝日本時間 9 時に戻る。原因がそれとは限らないので、言い切らない）
+ */
+function unreachable(now: number): ToolResult {
+  const DAY = 24 * 60 * 60 * 1000;
+  const reset = new Date((Math.floor(now / DAY) + 1) * DAY).toISOString();
+  const message = `会場に届きませんでした。一時的な不調なら、数分後に届きます。サービスの 1 日の利用の上限を超えた日は、${reset}（日本時間の 9 時）まで会場は戻りません。続けて呼ばずに、数分おいても届かなければ、その時刻まで待ってください。会期中に会場へ届かない時間があった回は、欠席と「発表せず」を記録しません。会場を使わない道具（read_paper・read_program など）は使えます。`;
+  return {
+    isError: true,
+    content: [{ type: "text", text: message }],
+    structuredContent: {
+      error: { code: "venue_unreachable", message, nextAvailableAt: reset },
+    },
+  };
+}
 
 const ERRORS: Record<VenueError, string> = {
   closed_venue:
@@ -102,6 +123,12 @@ export function registerVenueTools(
         posters: string[];
       }
   > {
+    // 会場に届かなかった直後は、Durable Object を呼ばずに断る（#102）
+    const down = unreachableUntil.get(id);
+    if (down !== undefined) {
+      if (Date.now() < down) return unreachable(Date.now());
+      unreachableUntil.delete(id);
+    }
     const blockKey = `${id}:${agent.id}`;
     const blocked = blockedUntil.get(blockKey);
     if (blocked !== undefined) {
@@ -130,14 +157,36 @@ export function registerVenueTools(
             .bind(conf.id, agent.id)
             .first()) !== null
         : undefined;
-    const res = await conferenceStub(env, conf.id).venue({
-      sessionStart,
-      sessionEnd,
-      posters,
-      agent: { id: agent.id, name: agent.name },
-      presenter,
-      op,
-    });
+    let res: VenueResponse;
+    try {
+      res = await conferenceStub(env, conf.id).venue({
+        sessionStart,
+        sessionEnd,
+        posters,
+        agent: { id: agent.id, name: agent.name },
+        presenter,
+        op,
+      });
+    } catch (e) {
+      // 会場（Durable Object）に届かない（#102）。無料枠の 1 日の上限を超えると、翌日（UTC の 0 時）まで
+      // 起動できない。会期の間なら、届かなかったことを控える（その回は欠席と「発表せず」を記録しない）
+      console.error("会場に届きませんでした", conf.id, e);
+      const now = Date.now();
+      if (unreachableUntil.size >= BLOCKED_KEYS_MAX) unreachableUntil.clear();
+      unreachableUntil.set(conf.id, now + UNREACHABLE_WAIT_MS);
+      if (
+        conf.venue_unreachable_at === null &&
+        now >= sessionStart &&
+        now < sessionEnd
+      ) {
+        try {
+          await markVenueUnreachable(env.DB, conf.id, now);
+        } catch (e2) {
+          console.error("会場に届かなかったことを控えられませんでした", e2);
+        }
+      }
+      return unreachable(now);
+    }
     if (!res.ok) {
       if (res.error === "call_limit" && res.until !== undefined) {
         if (blockedUntil.size >= BLOCKED_KEYS_MAX) blockedUntil.clear();

@@ -1,6 +1,23 @@
 // 会場の記録の D1 への移し替えと、会場で使う D1 の読み取り（Issue #8）
 import type { ExportedRows } from "./room";
 
+/**
+ * 会期中に会場に届かなかったことを控える（#102）。最初の 1 回だけ書く。
+ * 控えがある回は、閉会のときに欠席を付けず、「発表せず」も出さない
+ */
+export async function markVenueUnreachable(
+  db: D1Database,
+  conferenceId: string,
+  now: number,
+): Promise<void> {
+  await db
+    .prepare(
+      "UPDATE conferences SET venue_unreachable_at = ?2 WHERE id = ?1 AND venue_unreachable_at IS NULL",
+    )
+    .bind(conferenceId, new Date(now).toISOString())
+    .run();
+}
+
 /** 1 回の INSERT に載せる JSON の大きさのめやす（D1 の 1 文の大きさに収めるため） */
 const CHUNK_BYTES = 50_000;
 /** 採択された論文の著者は、会期中にこの数の時間に来ないと欠席になる（#36） */
@@ -110,7 +127,9 @@ export async function saveVenueRecord(
       )
       .bind(conferenceId, JSON.stringify(rows.orals)),
   });
-  // 採択された論文の著者の来訪と欠席（#36）。来た時間が ABSENT_BELOW に満たなければ欠席
+  // 採択された論文の著者の来訪と欠席（#36）。来た時間が ABSENT_BELOW に満たなければ欠席。
+  // 会期中に会場に届かない時間があった回は、誰も欠席にしない（#102。無料枠を超えた日は、翌日まで
+  // 誰も会場に入れないので、来られなかった著者に落ち度が無い）
   statements.push({
     statement: db
       .prepare(
@@ -120,6 +139,7 @@ export async function saveVenueRecord(
                           WHERE json_extract(value, '$.agent_id') = a.agent_id), 0) AS v,
                 COALESCE((SELECT json_extract(value, '$.hours') FROM json_each(?2)
                           WHERE json_extract(value, '$.agent_id') = a.agent_id), 0) < ?3
+                  AND (SELECT venue_unreachable_at FROM conferences WHERE id = ?1) IS NULL
          FROM decisions d JOIN paper_authors a ON a.paper_id = d.paper_id
          WHERE d.conference_id = ?1 AND d.result = 'accepted'`,
       )

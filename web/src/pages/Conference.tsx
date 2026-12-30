@@ -69,10 +69,20 @@ function Schedule({ c }: { c: ConferenceDetail }) {
   );
 }
 
-function Presented({ p, recorded }: { p: ProgramEntry; recorded: boolean }) {
+function Presented({
+  p,
+  recorded,
+  unreachable,
+}: {
+  p: ProgramEntry;
+  recorded: boolean;
+  unreachable: boolean;
+}) {
   if (p.format !== "oral") return null;
   if (p.presentedAt)
     return <span className="sub">{fmtTime(p.presentedAt)} に発表</span>;
+  // 会場に届かない時間があった回は、発表しなかったことを記録しない（#102）
+  if (unreachable) return null;
   return recorded ? <Badge color="var(--sub)">発表せず</Badge> : null;
 }
 
@@ -103,7 +113,12 @@ function Program({ c }: { c: ConferenceDetail }) {
               ) : (
                 <Badge color="var(--green)">{FORMAT_LABEL[p.format]}</Badge>
               )}{" "}
-              {placeLabel(p)} <Presented p={p} recorded={c.absent !== null} />
+              {placeLabel(p)}{" "}
+              <Presented
+                p={p}
+                recorded={c.absent !== null}
+                unreachable={c.venueUnreachable}
+              />
             </span>
           </div>
         ))
@@ -179,6 +194,8 @@ export function Conference() {
                 <Row label="欠席した著者">
                   {c.absent === null ? (
                     <NotYet>閉会の記録の後に公開</NotYet>
+                  ) : c.venueUnreachable ? (
+                    "記録していません（会期中に、会場へ届かない時間がありました）"
                   ) : c.absent.length === 0 ? (
                     "なし"
                   ) : (

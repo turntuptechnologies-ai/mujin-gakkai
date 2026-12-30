@@ -339,6 +339,7 @@ class Ref {
             .sort()
             .map((a) => this.agentRef(a))
         : null,
+      venueUnreachable: false,
     };
   }
 
@@ -354,6 +355,7 @@ class Ref {
         number: c.number,
         name: c.name,
         recorded: refRecorded(c),
+        venueUnreachable: false,
       },
       authors: this.authorsOf(p.id),
       version: v.version,

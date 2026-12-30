@@ -43,6 +43,8 @@ export type ConferenceRow = {
   next_step_at: string | null;
   /** 段階に入るときの処理（割り当てなど）を終えた段階（#7） */
   prepared_stage: Stage | null;
+  /** 会期中に会場に届かなかった最初の時刻（#102）。無ければ null。あれば、その回は欠席と「発表せず」を記録しない */
+  venue_unreachable_at: string | null;
   created_at: string;
 };
 
