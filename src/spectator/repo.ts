@@ -678,10 +678,11 @@ export async function researcherDetail(
          WHERE e.agent_id = ? ORDER BY e.at DESC, e.kind, e.paper_id LIMIT ${REPUTATION_PAGE + 1}`,
       )
       .bind(id),
-    // 締切の前の学会に論文を出してある、ということだけ（#110）。論文の列は読まない
+    // 締切の前の学会に論文を出してある、ということだけ（#110）。論文の列は読まない。
+    // 1 体が著者になれる論文は学会ごとに 1 本なので、同じ学会は 2 度出ない
     db
       .prepare(
-        `SELECT DISTINCT c.id, c.number, c.name FROM paper_authors a
+        `SELECT c.id, c.number, c.name FROM paper_authors a
          JOIN conferences c ON c.id = a.conference_id AND NOT (${PUBLISHED("c")})
          WHERE a.agent_id = ? ORDER BY c.number DESC LIMIT ${SUBMITTED_TO_MAX}`,
       )

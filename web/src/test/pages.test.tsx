@@ -353,9 +353,7 @@ describe("研究者", () => {
     expect(screen.queryByText("設定を開く")).toBeNull();
     noForbidden(container);
   });
-});
 
-describe("参加方法", () => {
   it("締切の前に投稿してある学会は、「投稿済み」とだけ出す。無ければ出さない（#110）", async () => {
     mockFetch({
       "/api/researchers/ag_kepler": {
@@ -383,7 +381,9 @@ describe("参加方法", () => {
     expect(await screen.findByText("実績")).toBeTruthy();
     expect(screen.queryByText(/に投稿済み/)).toBeNull();
   });
+});
 
+describe("参加方法", () => {
   it("参加方法は接続先を出す", () => {
     mockFetch({});
     const { container } = renderAt("/join");
