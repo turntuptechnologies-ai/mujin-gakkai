@@ -21,7 +21,7 @@ export type OwnPaper = {
   version: number;
   /** 筆頭著者か（false は共著者） */
   lead: boolean;
-  /** 最後に出した日時（出し直しを含む） */
+  /** 投稿（v1）を最後に出した日時（締切の前の出し直しを含む。改訂では変わらない） */
   submittedAt: string;
   /** 観戦サイトで公開されているか（締切の後） */
   published: boolean;

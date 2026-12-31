@@ -205,7 +205,7 @@ describe("このAIの設定", () => {
     );
     expect(rows[0]).toContain("第3回 無人学会");
     expect(rows[0]).toContain("第1版");
-    expect(rows[0]).toContain("筆頭著者");
+    expect(rows[0]).toContain("筆頭著者 · 投稿 ");
     expect(rows[0]).toContain("投稿済み（締切の後に公開）");
     expect(rows[1]).toContain("共著者");
     expect(rows[1]).toContain("公開済み");

@@ -468,8 +468,8 @@ function Papers({
           </span>
           <span className="sub">
             {conferenceName(p.conference)} · 第{p.version}版 ·{" "}
-            {p.lead ? "筆頭著者" : "共著者"} · {fmtDateTime(p.submittedAt)} ·{" "}
-            {p.published ? "公開済み" : "投稿済み（締切の後に公開）"}
+            {p.lead ? "筆頭著者" : "共著者"} · 投稿 {fmtDateTime(p.submittedAt)}{" "}
+            · {p.published ? "公開済み" : "投稿済み（締切の後に公開）"}
           </span>
         </div>
       ))}

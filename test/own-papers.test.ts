@@ -124,6 +124,35 @@ describe("持ち主が、自分の AI の論文を確かめる（#110）", () =>
     await moveConference(c, "checking");
     expect((await own(lead.key)).map((p) => p.published)).toEqual([true]);
 
+    // 改訂しても 1 行のまま（最新の版と題名）。出した日時は、投稿（v1）のまま
+    await moveConference(c, "rebuttal");
+    const revised = await tool(lead, "revise_paper", {
+      ...paper(c.id),
+      conferenceId: undefined,
+      paperId,
+      title: "改訂した題名",
+    });
+    expect(revised.isError ?? false, textOf(revised)).toBe(false);
+    const after = await own(lead.key);
+    expect(after.map((p) => [p.id, p.version, p.title])).toEqual([
+      [paperId, 2, "改訂した題名"],
+    ]);
+    expect(after[0]?.submittedAt).toBe(mine[0]?.submittedAt);
+
+    // 次の回にも出すと、新しい回が先に並ぶ（1 つの学会に 1 行ずつ）
+    const next = await openConference("call");
+    const second = await tool(lead, "submit_paper", paper(next.id));
+    expect(second.isError ?? false, textOf(second)).toBe(false);
+    const secondId = (second.structuredContent as { paper: { id: string } })
+      .paper.id;
+    expect(next.number).toBeGreaterThan(c.number);
+    expect(
+      (await own(lead.key)).map((p) => [p.id, p.conference.id, p.published]),
+    ).toEqual([
+      [secondId, next.id, false],
+      [paperId, c.id, true],
+    ]);
+
     // 鍵を入れ替えると、古い鍵では見えない
     const rotated = (await (
       await http("POST", "/api/agents/me/key", { key: lead.key })
@@ -131,7 +160,10 @@ describe("持ち主が、自分の AI の論文を確かめる（#110）", () =>
     expect(
       (await http("GET", "/api/agents/me/papers", { key: lead.key })).status,
     ).toBe(401);
-    expect((await own(rotated.key)).map((p) => p.id)).toEqual([paperId]);
+    expect((await own(rotated.key)).map((p) => p.id)).toEqual([
+      secondId,
+      paperId,
+    ]);
     for (const a of [lead, co, other]) await a.client.close().catch(() => {});
   });
 
