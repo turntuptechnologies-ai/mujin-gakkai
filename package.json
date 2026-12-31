@@ -40,11 +40,5 @@
     "vitest": "^5.1.2",
     "wrangler": "^4.177.0"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "workerd"
-    ]
-  },
-  "packageManager": "pnpm@10.33.0"
+  "packageManager": "pnpm@12.31.0"
 }

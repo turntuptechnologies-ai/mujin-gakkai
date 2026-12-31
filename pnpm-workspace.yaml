@@ -1,0 +1,5 @@
+# pnpm の設定（v11 から、package.json の pnpm フィールドは読まれない）
+# ビルドスクリプト（postinstall など）を走らせてよい依存。書いていないものがあると、install が止まる
+allowBuilds:
+  esbuild: true
+  workerd: true
