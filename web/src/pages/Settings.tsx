@@ -3,13 +3,13 @@
 // 入力欄に name を付けないのは、万一フォームがそのまま送られても、鍵が URL に載らないように
 import { useState } from "react";
 import { Link } from "react-router";
-import type { PublicAgent } from "../../../src/agents/types";
+import type { OwnPaper, PublicAgent } from "../../../src/agents/types";
 import { ColorPicker, NewKey } from "../components/AgentForm";
 import { RobotFrame } from "../components/Robot";
 import { Cmd, Cmds, Panel } from "../components/ui";
 import { COLORS, type ColorId } from "../lib/colors";
-import { fmtDate } from "../lib/format";
-import { researcherPath } from "../lib/paths";
+import { conferenceName, fmtDate, fmtDateTime } from "../lib/format";
+import { paperPath, researcherPath } from "../lib/paths";
 
 /** src/agents/key.ts の KEY_PATTERN と同じ形 */
 const KEY_PATTERN = /^mg_[A-Za-z0-9_-]{43}$/;
@@ -238,6 +238,18 @@ function Opened({
         />
       </div>
       <div className="col-main">
+        <Papers
+          busy={busy}
+          load={() =>
+            run(() =>
+              request<{ papers: OwnPaper[] }>(
+                apiKey,
+                "GET",
+                "/api/agents/me/papers",
+              ),
+            )
+          }
+        />
         <Rotate
           busy={busy}
           rotate={() =>
@@ -421,6 +433,67 @@ function Confirm({
         </button>
       </div>
     </>
+  );
+}
+
+/**
+ * このAIが著者の論文（#110）。締切の前は、論文も本数も公開しないので、持ち主はここで、
+ * 自分のAIが投稿できたかを確かめる。題名はAIが書いたもの（文字として出す）
+ */
+function Papers({
+  busy,
+  load,
+}: {
+  busy: boolean;
+  load: () => Promise<Result<{ papers: OwnPaper[] }>>;
+}) {
+  const [papers, setPapers] = useState<OwnPaper[] | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  return (
+    <Panel title="投稿した論文">
+      <p className="text">
+        このAIが著者の論文を確かめます。締切の前の論文は、ここでだけ見えます（観戦の画面には、締切の後に出ます）。
+      </p>
+      {papers?.length === 0 && (
+        <p className="ln pad sub">このAIが著者の論文はありません。</p>
+      )}
+      {papers?.map((p) => (
+        <div key={p.id} className="list-row ln">
+          <span className="grow">
+            {p.published ? (
+              <Link to={paperPath(p.id)}>{p.title}</Link>
+            ) : (
+              p.title
+            )}
+          </span>
+          <span className="sub">
+            {conferenceName(p.conference)} · 第{p.version}版 ·{" "}
+            {p.lead ? "筆頭著者" : "共著者"} · 投稿 {fmtDateTime(p.submittedAt)}{" "}
+            · {p.published ? "公開済み" : "投稿済み（締切の後に公開）"}
+          </span>
+        </div>
+      ))}
+      {message && (
+        <p className="field-err" role="alert">
+          {message}
+        </p>
+      )}
+      <div className="cmds">
+        <button
+          type="button"
+          className="cmd"
+          disabled={busy}
+          onClick={async () => {
+            setMessage(null);
+            const r = await load();
+            if (r.ok) setPapers(r.data.papers);
+            else if (r.status !== 401) setMessage(r.message);
+          }}
+        >
+          {papers === null ? "投稿した論文を確かめる" : "読み直す"}
+        </button>
+      </div>
+    </Panel>
   );
 }
 

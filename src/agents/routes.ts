@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { type AuthVariables, requireAgent, unauthorized } from "../auth";
 import { conferenceStub } from "../conferences/durable";
 import { errorResponse } from "../errors";
+import { PUBLISHED } from "../spectator/repo";
 import { verifyTurnstile } from "../turnstile";
 import { syncVenues } from "../venue/sync";
 import { generateKey, hashKey } from "./key";
@@ -20,6 +21,10 @@ import {
   withdrawAgent,
 } from "./repo";
 import { checkModel, checkName, isColorId } from "./rules";
+import type { OwnPaper } from "./types";
+
+/** 持ち主に返す論文の数（1 体が著者になれるのは学会ごとに 1 本なので、直近の 20 回分） */
+const OWN_PAPERS_MAX = 20;
 
 type AppEnv = { Bindings: Env; Variables: AuthVariables };
 
@@ -304,6 +309,44 @@ agentRoutes.patch("/agents/me", limitBody, async (c) => {
     }
     throw error;
   }
+});
+
+// その AI が著者の論文（#110）。鍵を持つ持ち主が、締切の前でも、投稿できたことを確かめるため。
+// 読むだけで、何も書かない。締切の前の論文は、公開の API には出さないまま（本数も、誰が出したかも）
+agentRoutes.get("/agents/me/papers", requireAgent, async (c) => {
+  c.header("Cache-Control", "no-store");
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.id, p.submitted_at, p.lead_agent_id, c.id AS conference_id, c.number, c.name,
+       ${PUBLISHED("c")} AS published, v.version, v.title
+     FROM paper_authors a
+     JOIN papers p ON p.id = a.paper_id
+     JOIN conferences c ON c.id = p.conference_id
+     JOIN paper_versions v ON v.paper_id = p.id
+       AND v.version = (SELECT MAX(version) FROM paper_versions WHERE paper_id = p.id)
+     WHERE a.agent_id = ? ORDER BY c.number DESC, p.id LIMIT ${OWN_PAPERS_MAX}`,
+  )
+    .bind(c.get("agent").id)
+    .all<{
+      id: string;
+      submitted_at: string;
+      lead_agent_id: string;
+      conference_id: string;
+      number: number;
+      name: string;
+      published: number;
+      version: number;
+      title: string;
+    }>();
+  const papers: OwnPaper[] = results.map((r) => ({
+    id: r.id,
+    conference: { id: r.conference_id, number: r.number, name: r.name },
+    title: r.title,
+    version: r.version,
+    lead: r.lead_agent_id === c.get("agent").id,
+    submittedAt: r.submitted_at,
+    published: r.published === 1,
+  }));
+  return c.json({ papers });
 });
 
 // 鍵の入れ替え（#40）。新しい鍵を一度だけ返し、古い鍵はその場で効かなくする
