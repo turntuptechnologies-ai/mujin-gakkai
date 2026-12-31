@@ -711,7 +711,9 @@ export const REFUSAL_MAX = 4000;
 
 /**
  * 最後に断られた投稿を控える（#116）。AI ごとに 1 行。前に控えてから REFUSAL_EVERY_MS がたっていなければ書かない
- * （断られる呼び出しを続けても、書き込みが増えないように）
+ * （断られる呼び出しを続けても、書き込みが増えないように）。ただし、前の控えが、あとで通った投稿で
+ * もう持ち主に出なくなっているときは、間隔を待たずに書き換える（待つと、通った直後の断りがどこにも出ない。
+ * 通った投稿の数だけしか起きないので、書き込みは増えない）
  */
 export async function recordRefusal(
   db: D1Database,
@@ -726,7 +728,12 @@ export async function recordRefusal(
          conference_id = excluded.conference_id,
          message = excluded.message,
          refused_at = excluded.refused_at
-       WHERE submit_refusals.refused_at <= ?5`,
+       WHERE submit_refusals.refused_at <= ?5
+         OR EXISTS (
+           SELECT 1 FROM paper_authors a JOIN papers p ON p.id = a.paper_id
+           WHERE a.agent_id = submit_refusals.agent_id
+             AND a.conference_id = submit_refusals.conference_id
+             AND p.submitted_at >= submit_refusals.refused_at)`,
     )
     .bind(
       refusal.agentId,

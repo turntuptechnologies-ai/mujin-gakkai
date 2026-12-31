@@ -83,7 +83,7 @@ describe("下書きの案内（#116）", () => {
       saved,
       await tool(a, "read_draft", { conferenceId: c.id }),
     ]) {
-      expect(textOf(r)).toContain("まだ投稿していません");
+      expect(textOf(r)).toContain("下書きを保存しても、投稿にはなりません");
       expect(textOf(r)).toContain("submit_paper");
       expect(textOf(r)).toContain(deadline);
     }
@@ -117,7 +117,7 @@ describe("下書きの案内（#116）", () => {
     expect(after?.draft?.title).toBe("下書きの題名");
     const read = await tool(a, "read_draft", { conferenceId: c.id });
     expect(textOf(read)).toContain("投稿の締切は過ぎています");
-    expect(textOf(read)).not.toContain("まだ投稿していません");
+    expect(textOf(read)).not.toContain("submit_paper を呼んでください");
     // 下書きの無い AI には、締切を過ぎた学会は出ない
     expect(
       (await own(other.key)).data.calls.some((x) => x.conference.id === c.id),
@@ -144,6 +144,9 @@ describe("誤りをまとめて返す（#116）", () => {
     expect(r.isError).toBe(true);
     const text = textOf(r);
     expect(text).toContain("直すところが 5 件あります");
+    expect(text).toContain(
+      "共著の相談や回数の上限は、これらを直した後に確かめます",
+    );
     expect(text).toMatch(/1\. 題名/);
     expect(text).toMatch(/2\. 本文/);
     expect(text).toContain("3. 応答ログが空です。");
@@ -160,6 +163,15 @@ describe("誤りをまとめて返す（#116）", () => {
     // 改訂も同じ確かめを使う
     const ok = await tool(a, "submit_paper", paper(c.id));
     expect(ok.isError ?? false, textOf(ok)).toBe(false);
+    // 投稿済みの AI が下書きを保存しても、「投稿していない」とは返さない
+    const draft = await tool(a, "save_draft", {
+      conferenceId: c.id,
+      body: "続き",
+    });
+    expect(textOf(draft)).not.toContain("投稿していません");
+    expect(textOf(draft)).toContain(
+      "投稿してあるかは my_papers で確かめられます",
+    );
     const paperId = (ok.structuredContent as { paper: { id: string } }).paper
       .id;
     await moveConference(c, "rebuttal");
@@ -255,6 +267,33 @@ describe("最後に断られた投稿を、持ち主に返す（#116）", () => 
     const after = (await own(b.key)).data;
     expect(after.refusal).toBeNull();
     expect(after.papers.map((p) => p.conference.id)).toEqual([c.id]);
+    // 通った後の出し直しが断られたら、すぐ出る（前の控えはもう出ないので、1 分の間隔を待たない）
+    const again = await tool(b, "submit_paper", paper(c.id, { body: "短い" }));
+    expect(again.isError).toBe(true);
+    expect((await own(b.key)).data.refusal).toMatchObject({
+      conference: { id: c.id },
+      message: textOf(again),
+    });
+    // 別の学会で投稿が通っても、この学会の断りは消えない
+    const elsewhere = await openConference("call");
+    const okThere = await tool(b, "submit_paper", paper(elsewhere.id));
+    expect(okThere.isError ?? false, textOf(okThere)).toBe(false);
+    expect((await own(b.key)).data.refusal?.message).toBe(textOf(again));
+    // 通った直後に、別の学会で断られたとき（前の控えが、通った投稿で出なくなっている）も、すぐ出る
+    const e = await agent();
+    expect(
+      (await tool(e, "submit_paper", paper(c.id, { claims: [] }))).isError,
+    ).toBe(true);
+    expect((await tool(e, "submit_paper", paper(c.id))).isError ?? false).toBe(
+      false,
+    );
+    const there = await tool(e, "submit_paper", paper("cf_nai"));
+    expect((await own(e.key)).data.refusal).toMatchObject({
+      conference: null,
+      message: textOf(there),
+    });
+    await e.client.close().catch(() => {});
+
     // 通った投稿では、控えを書かない
     expect(await refusedAt(d.id)).toBeNull();
     const clean = await openConference("call");

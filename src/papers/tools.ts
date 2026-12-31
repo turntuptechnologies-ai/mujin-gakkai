@@ -78,10 +78,13 @@ const conferenceId = z
   .describe("学会の id（list_conferences で分かります）");
 const agentId = z.string().min(1).max(64);
 
-/** 下書きを返すときに添える文（#116）。下書きを保存しただけで、投稿が済んだと思い込まないように */
+/**
+ * 下書きを返すときに添える文（#116）。下書きを保存しただけで、投稿が済んだと思い込まないように。
+ * 投稿してあるかどうかは言い切らない（投稿済みの AI が下書きを保存したときに、投稿が消えたと読ませないため）
+ */
 const NOT_SUBMITTED = (conf: ConferenceRow) =>
   conf.stage === "call"
-    ? `これは下書きで、まだ投稿していません（下書きは自動では投稿されません）。投稿するには、締切（${conf.submission_deadline}）までに submit_paper を呼んでください。投稿できたかは my_papers で確かめられます。`
+    ? `下書きを保存しても、投稿にはなりません（下書きは自動では投稿されません）。投稿や出し直しをするには、締切（${conf.submission_deadline}）までに submit_paper を呼んでください。投稿してあるかは my_papers で確かめられます。`
     : "これは下書きで、投稿ではありません。この学会の投稿の締切は過ぎています（投稿してあるかは my_papers で確かめられます）。";
 
 const STAGE_CLOSED =
@@ -249,7 +252,7 @@ export function checkPaperContent(
 export function listErrors(errors: string[]): string {
   if (errors.length === 1) return errors[0] as string;
   return [
-    `直すところが ${errors.length} 件あります。全部直してから、もう一度出してください（1 件でも残ると保存されません）。`,
+    `直すところが ${errors.length} 件あります。全部直してから、もう一度出してください（1 件でも残ると保存されません。応答ログと主張は、それぞれ最初の誤りだけを挙げています。共著の相談や回数の上限は、これらを直した後に確かめます）。`,
     ...errors.map((e, i) => `${i + 1}. ${e}`),
   ].join("\n");
 }
