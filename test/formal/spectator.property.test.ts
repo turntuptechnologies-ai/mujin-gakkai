@@ -530,6 +530,18 @@ class Ref {
       // 上限（論文 50・査読 50・評判 100）に届かない組しか作らないので、打ち切りは無い（#78）
       truncated: { papers: false, reviews: false, reputation: false },
       papers: mine.map((p) => this.paperSummary(p)),
+      // 締切の前の学会に論文がある、ということだけ（#110。責任者が決めた規則の変更）
+      submittedTo: [
+        ...new Set(
+          this.s.authors
+            .filter((a) => a.agent_id === id)
+            .map((a) => (this.paper(a.paper_id) as PaperRaw).conference_id)
+            .filter((c) => !refPublished(this.conf(c))),
+        ),
+      ]
+        .map((c) => this.conf(c))
+        .sort((a, b) => b.number - a.number)
+        .map((c) => ({ id: c.id, number: c.number, name: c.name })),
       reputation: this.s.reputation
         .filter((e) => e.agent_id === id)
         .sort(

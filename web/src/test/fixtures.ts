@@ -326,6 +326,7 @@ export const researcherDetail: ResearcherDetail = {
   ...(researcherList.researchers[0] as ResearcherList["researchers"][number]),
   truncated: { papers: false, reviews: false, reputation: false },
   papers: [paperSummary, paperPending],
+  submittedTo: [],
   reputation: [
     {
       kind: "refuted",

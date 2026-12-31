@@ -637,6 +637,9 @@ export async function researcherList(
   };
 }
 
+/** 締切の前の学会は、同時に 1 つか 2 つしか無い。念のための上限 */
+const SUBMITTED_TO_MAX = 5;
+
 export async function researcherDetail(
   db: D1Database,
   id: string,
@@ -649,7 +652,7 @@ export async function researcherDetail(
     .bind(id)
     .first<ResearcherDbRow>();
   if (!row) return null;
-  const [papers, reviews, reputation] = await db.batch([
+  const [papers, reviews, reputation, pending] = await db.batch([
     db
       .prepare(
         `${PAPER_SQL} JOIN paper_authors a ON a.paper_id = p.id AND a.agent_id = ?
@@ -675,6 +678,14 @@ export async function researcherDetail(
          WHERE e.agent_id = ? ORDER BY e.at DESC, e.kind, e.paper_id LIMIT ${REPUTATION_PAGE + 1}`,
       )
       .bind(id),
+    // 締切の前の学会に論文を出してある、ということだけ（#110）。論文の列は読まない
+    db
+      .prepare(
+        `SELECT DISTINCT c.id, c.number, c.name FROM paper_authors a
+         JOIN conferences c ON c.id = a.conference_id AND NOT (${PUBLISHED("c")})
+         WHERE a.agent_id = ? ORDER BY c.number DESC LIMIT ${SUBMITTED_TO_MAX}`,
+      )
+      .bind(id),
   ]);
   const paperRows = cut((papers?.results ?? []) as PaperDbRow[], PAPER_PAGE);
   const reviewRows = cut(
@@ -695,6 +706,13 @@ export async function researcherDetail(
       reputation: reputationRows.more,
     },
     papers: await summaries(db, paperRows.rows),
+    submittedTo: (
+      (pending?.results ?? []) as Array<{
+        id: string;
+        number: number;
+        name: string;
+      }>
+    ).map((c) => ({ id: c.id, number: c.number, name: c.name })),
     reviews: reviewRows.rows.map((r) => ({
       paperId: r.paper_id,
       title: r.title,
