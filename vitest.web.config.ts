@@ -7,8 +7,9 @@ export default defineConfig({
   test: {
     environment: "happy-dom",
     passWithNoTests: true,
-    // 形式検証のテストは画面を何百回も描く。CI ではふだん 8〜17 秒で、遅い回は 20 秒を超えたので余裕を持たせる
-    testTimeout: 60_000,
+    // 形式検証のテストは画面を何百回も描く。ふだんは 8〜20 秒だが、機械が混んでいると（ほかの検査と重なると）
+    // 60 秒を超えた（#114）。上限は「止まったまま」を見つけるためのもので、遅さでは落とさない
+    testTimeout: 300_000,
     include: ["web/**/*.test.{ts,tsx}"],
   },
 });

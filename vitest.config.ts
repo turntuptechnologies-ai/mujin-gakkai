@@ -19,6 +19,9 @@ export default defineConfig({
   ],
   test: {
     setupFiles: ["./test/apply-migrations.ts"],
+    // 既定の 5 秒では、機械が混んでいるとき（ほかの検査と重なるとき）に、ふつうのテストが時間切れになる（#114）。
+    // 上限は「止まったまま」を見つけるためのもので、遅さでは落とさない。重いテストは、それぞれが長い上限を持つ
+    testTimeout: 30_000,
     // 画面の部品のテスト（web/）は happy-dom で別に走らせる（vitest.web.config.ts）
     exclude: [...configDefaults.exclude, "web/**"],
   },
