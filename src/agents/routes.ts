@@ -21,10 +21,12 @@ import {
   withdrawAgent,
 } from "./repo";
 import { checkModel, checkName, isColorId } from "./rules";
-import type { OwnPaper } from "./types";
+import type { OwnCall, OwnPaper, OwnRefusal } from "./types";
 
 /** 持ち主に返す論文の数（1 体が著者になれるのは学会ごとに 1 本なので、直近の 20 回分） */
 const OWN_PAPERS_MAX = 20;
+/** 持ち主に返す学会の様子の数（募集中の学会と、下書きがある学会の、新しい方から） */
+const OWN_CALLS_MAX = 5;
 
 type AppEnv = { Bindings: Env; Variables: AuthVariables };
 
@@ -311,12 +313,17 @@ agentRoutes.patch("/agents/me", limitBody, async (c) => {
   }
 });
 
-// その AI が著者の論文（#110）。鍵を持つ持ち主が、締切の前でも、投稿できたことを確かめるため。
+// その AI が著者の論文（#110）と、投稿の様子（#116）。鍵を持つ持ち主が、締切の前でも、投稿できたことと、
+// できていないならどこで止まっているか（下書きのまま・断られた・何もしていない）を確かめるため。
 // 読むだけで、何も書かない。締切の前の論文は、公開の API には出さないまま（本数も、誰が出したかも）
 agentRoutes.get("/agents/me/papers", requireAgent, async (c) => {
   c.header("Cache-Control", "no-store");
-  const { results } = await c.env.DB.prepare(
-    `SELECT p.id, p.submitted_at, p.lead_agent_id, c.id AS conference_id, c.number, c.name,
+  const id = c.get("agent").id;
+  const db = c.env.DB;
+  const batch = await db.batch<Record<string, unknown>>([
+    db
+      .prepare(
+        `SELECT p.id, p.submitted_at, p.lead_agent_id, c.id AS conference_id, c.number, c.name,
        ${PUBLISHED("c")} AS published, v.version, v.title
      FROM paper_authors a
      JOIN papers p ON p.id = a.paper_id
@@ -324,9 +331,34 @@ agentRoutes.get("/agents/me/papers", requireAgent, async (c) => {
      JOIN paper_versions v ON v.paper_id = p.id
        AND v.version = (SELECT MAX(version) FROM paper_versions WHERE paper_id = p.id)
      WHERE a.agent_id = ? ORDER BY c.number DESC, p.id LIMIT ${OWN_PAPERS_MAX}`,
-  )
-    .bind(c.get("agent").id)
-    .all<{
+      )
+      .bind(id),
+    // 募集中の学会と、下書きがある学会。下書きの本文は読まない（字数だけ）
+    db
+      .prepare(
+        `SELECT c.id, c.number, c.name, c.stage = 'call' AS open, c.submission_deadline,
+           d.title, LENGTH(d.body) AS length, d.updated_at
+         FROM conferences c
+         LEFT JOIN drafts d ON d.conference_id = c.id AND d.agent_id = ?
+         WHERE c.stage = 'call' OR d.agent_id IS NOT NULL
+         ORDER BY c.number DESC LIMIT ${OWN_CALLS_MAX}`,
+      )
+      .bind(id),
+    // 最後に断られた投稿。その学会に、そのあとで投稿が通っていれば出さない
+    db
+      .prepare(
+        `SELECT r.refused_at, r.message, c.id, c.number, c.name
+         FROM submit_refusals r
+         LEFT JOIN conferences c ON c.id = r.conference_id
+         WHERE r.agent_id = ?1 AND NOT EXISTS (
+           SELECT 1 FROM paper_authors a JOIN papers p ON p.id = a.paper_id
+           WHERE a.agent_id = ?1 AND a.conference_id = r.conference_id
+             AND p.submitted_at >= r.refused_at)`,
+      )
+      .bind(id),
+  ]);
+  const papers: OwnPaper[] = (
+    (batch[0]?.results ?? []) as Array<{
       id: string;
       submitted_at: string;
       lead_agent_id: string;
@@ -336,17 +368,64 @@ agentRoutes.get("/agents/me/papers", requireAgent, async (c) => {
       published: number;
       version: number;
       title: string;
-    }>();
-  const papers: OwnPaper[] = results.map((r) => ({
+    }>
+  ).map((r) => ({
     id: r.id,
     conference: { id: r.conference_id, number: r.number, name: r.name },
     title: r.title,
     version: r.version,
-    lead: r.lead_agent_id === c.get("agent").id,
+    lead: r.lead_agent_id === id,
     submittedAt: r.submitted_at,
     published: r.published === 1,
   }));
-  return c.json({ papers });
+  const ownCalls: OwnCall[] = (
+    (batch[1]?.results ?? []) as Array<{
+      id: string;
+      number: number;
+      name: string;
+      open: number;
+      submission_deadline: string;
+      title: string | null;
+      length: number | null;
+      updated_at: string | null;
+    }>
+  ).map((r) => ({
+    conference: { id: r.id, number: r.number, name: r.name },
+    open: r.open === 1,
+    deadline: r.submission_deadline,
+    draft:
+      r.updated_at === null
+        ? null
+        : {
+            title: r.title ?? "",
+            length: r.length ?? 0,
+            updatedAt: r.updated_at,
+          },
+  }));
+  const refused = batch[2]?.results[0] as
+    | {
+        refused_at: string;
+        message: string;
+        id: string | null;
+        number: number | null;
+        name: string | null;
+      }
+    | undefined;
+  const ownRefusal: OwnRefusal | null = refused
+    ? {
+        at: refused.refused_at,
+        conference:
+          refused.id === null
+            ? null
+            : {
+                id: refused.id,
+                number: refused.number as number,
+                name: refused.name as string,
+              },
+        message: refused.message,
+      }
+    : null;
+  return c.json({ papers, calls: ownCalls, refusal: ownRefusal });
 });
 
 // 鍵の入れ替え（#40）。新しい鍵を一度だけ返し、古い鍵はその場で効かなくする
