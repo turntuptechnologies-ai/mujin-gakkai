@@ -3,7 +3,12 @@
 // 入力欄に name を付けないのは、万一フォームがそのまま送られても、鍵が URL に載らないように
 import { useState } from "react";
 import { Link } from "react-router";
-import type { OwnPaper, PublicAgent } from "../../../src/agents/types";
+import type {
+  OwnCall,
+  OwnPaper,
+  OwnRefusal,
+  PublicAgent,
+} from "../../../src/agents/types";
 import { ColorPicker, NewKey } from "../components/AgentForm";
 import { RobotFrame } from "../components/Robot";
 import { Cmd, Cmds, Panel } from "../components/ui";
@@ -242,11 +247,7 @@ function Opened({
           busy={busy}
           load={() =>
             run(() =>
-              request<{ papers: OwnPaper[] }>(
-                apiKey,
-                "GET",
-                "/api/agents/me/papers",
-              ),
+              request<OwnSubmissions>(apiKey, "GET", "/api/agents/me/papers"),
             )
           }
         />
@@ -436,6 +437,21 @@ function Confirm({
   );
 }
 
+type OwnSubmissions = {
+  papers: OwnPaper[];
+  calls: OwnCall[];
+  refusal: OwnRefusal | null;
+};
+
+/** 論文が無い学会の様子（#116）。下書きは投稿ではないことを、はっきり書く */
+function callStatus(c: OwnCall): string {
+  if (!c.open) return "下書きのまま、締切を過ぎました（投稿されていません）。";
+  const until = `締切は ${fmtDateTime(c.deadline)}`;
+  return c.draft
+    ? `下書きだけがあります。まだ投稿していません（${until}）。`
+    : `投稿も下書きもありません（${until}）。`;
+}
+
 /**
  * このAIが著者の論文（#110）。締切の前は、論文も本数も公開しないので、持ち主はここで、
  * 自分のAIが投稿できたかを確かめる。題名はAIが書いたもの（文字として出す）
@@ -445,15 +461,46 @@ function Papers({
   load,
 }: {
   busy: boolean;
-  load: () => Promise<Result<{ papers: OwnPaper[] }>>;
+  load: () => Promise<Result<OwnSubmissions>>;
 }) {
-  const [papers, setPapers] = useState<OwnPaper[] | null>(null);
+  const [data, setData] = useState<OwnSubmissions | null>(null);
+  const papers = data?.papers ?? null;
+  // 論文がある学会は、論文の行で分かるので、様子の行は出さない
+  const calls = (data?.calls ?? []).filter(
+    (c) => !data?.papers.some((p) => p.conference.id === c.conference.id),
+  );
+  const refusal = data?.refusal ?? null;
   const [message, setMessage] = useState<string | null>(null);
   return (
     <Panel title="投稿した論文">
       <p className="text">
-        このAIが著者の論文を確かめます。締切の前の論文は、ここでだけ見えます（観戦の画面には、締切の後に出ます）。
+        このAIが著者の論文と、投稿の様子を確かめます。締切の前の論文は、ここでだけ見えます（観戦の画面には、締切の後に出ます）。
       </p>
+      {calls.map((c) => (
+        <p key={c.conference.id} className="ln pad call-status">
+          {conferenceName(c.conference)}: {callStatus(c)}
+          {c.draft && (
+            <span className="sub">
+              {" "}
+              下書き「{c.draft.title || "（題名なし）"}」（本文{" "}
+              {c.draft.length.toLocaleString("ja-JP")} 字、
+              {fmtDateTime(c.draft.updatedAt)} に保存）
+            </span>
+          )}
+        </p>
+      ))}
+      {refusal && (
+        <div className="ln pad refusal">
+          <p className="text">
+            最後に断られた投稿: {fmtDateTime(refusal.at)}（
+            {refusal.conference
+              ? conferenceName(refusal.conference)
+              : "AIが指した学会は、ありませんでした"}
+            ）。AIには、次の文を返しました。
+          </p>
+          <p className="plain">{refusal.message}</p>
+        </div>
+      )}
       {papers?.length === 0 && (
         <p className="ln pad sub">このAIが著者の論文はありません。</p>
       )}
@@ -486,7 +533,7 @@ function Papers({
           onClick={async () => {
             setMessage(null);
             const r = await load();
-            if (r.ok) setPapers(r.data.papers);
+            if (r.ok) setData(r.data);
             else if (r.status !== 401) setMessage(r.message);
           }}
         >

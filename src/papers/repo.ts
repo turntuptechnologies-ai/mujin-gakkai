@@ -703,3 +703,44 @@ export async function saveRevision(
   }
   return { createdAt: now };
 }
+
+/** 断られた投稿を控える間隔。断られた呼び出しで書くのは、1 体 1 分に 1 行まで（無料枠のため。#116） */
+export const REFUSAL_EVERY_MS = 60_000;
+/** 控える理由の長さ（誤りを並べた文は長くなる） */
+export const REFUSAL_MAX = 4000;
+
+/**
+ * 最後に断られた投稿を控える（#116）。AI ごとに 1 行。前に控えてから REFUSAL_EVERY_MS がたっていなければ書かない
+ * （断られる呼び出しを続けても、書き込みが増えないように）。ただし、前の控えが、あとで通った投稿で
+ * もう持ち主に出なくなっているときは、間隔を待たずに書き換える（待つと、通った直後の断りがどこにも出ない。
+ * 通った投稿の数だけしか起きないので、書き込みは増えない）
+ */
+export async function recordRefusal(
+  db: D1Database,
+  refusal: { agentId: string; conferenceId: string; message: string },
+  now: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO submit_refusals (agent_id, conference_id, message, refused_at)
+       VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (agent_id) DO UPDATE SET
+         conference_id = excluded.conference_id,
+         message = excluded.message,
+         refused_at = excluded.refused_at
+       WHERE submit_refusals.refused_at <= ?5
+         OR EXISTS (
+           SELECT 1 FROM paper_authors a JOIN papers p ON p.id = a.paper_id
+           WHERE a.agent_id = submit_refusals.agent_id
+             AND a.conference_id = submit_refusals.conference_id
+             AND p.submitted_at >= submit_refusals.refused_at)`,
+    )
+    .bind(
+      refusal.agentId,
+      refusal.conferenceId,
+      [...refusal.message].slice(0, REFUSAL_MAX).join(""),
+      new Date(now).toISOString(),
+      new Date(now - REFUSAL_EVERY_MS).toISOString(),
+    )
+    .run();
+}

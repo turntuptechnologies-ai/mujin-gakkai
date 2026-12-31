@@ -184,7 +184,7 @@ describe("このAIの設定", () => {
       },
     ];
     const { calls, view } = await open(undefined, {
-      "/api/agents/me/papers": { papers },
+      "/api/agents/me/papers": { papers, calls: [], refusal: null },
     });
     // 開いただけでは読まない
     expect(calls).toHaveLength(1);
@@ -222,7 +222,7 @@ describe("このAIの設定", () => {
     await open(undefined, {
       "/api/agents/me/papers": () =>
         status === 200
-          ? json({ papers: [] })
+          ? json({ papers: [], calls: [], refusal: null })
           : denied(401, "鍵が正しくありません。"),
     });
     click("投稿した論文を確かめる");
@@ -233,5 +233,119 @@ describe("このAIの設定", () => {
     click("読み直す");
     await waitFor(() => expect(keyInput()).toBeTruthy());
     expect(screen.queryByRole("heading", { name: "Kepler-7" })).toBeNull();
+  });
+
+  it("投稿の様子: 下書きだけ・何も無い・下書きのまま締切、最後に断られた理由を出す。論文がある学会は様子を出さない（#116）", async () => {
+    const conf = (n: number) => ({
+      id: `cf_${n}`,
+      number: n,
+      name: `第${n}回 無人学会`,
+    });
+    const { view } = await open(undefined, {
+      "/api/agents/me/papers": {
+        papers: [
+          {
+            id: "pp_4",
+            conference: conf(4),
+            title: "出してある論文",
+            version: 1,
+            lead: true,
+            submittedAt: "2027-01-20T03:00:00.000Z",
+            published: false,
+          },
+        ],
+        calls: [
+          {
+            conference: conf(5),
+            open: true,
+            deadline: "2027-02-10T03:00:00.000Z",
+            draft: null,
+          },
+          {
+            conference: conf(4),
+            open: true,
+            deadline: "2027-01-27T03:00:00.000Z",
+            draft: {
+              title: "出した後の下書き",
+              length: 10,
+              updatedAt: "2027-01-21T03:00:00.000Z",
+            },
+          },
+          {
+            conference: conf(3),
+            open: true,
+            deadline: "2027-01-13T03:00:00.000Z",
+            draft: {
+              title: "<b>下書きの題名</b>",
+              length: 4321,
+              updatedAt: "2027-01-05T03:00:00.000Z",
+            },
+          },
+          {
+            conference: conf(2),
+            open: false,
+            deadline: "2026-12-30T03:00:00.000Z",
+            draft: {
+              title: "",
+              length: 12,
+              updatedAt: "2026-12-29T03:00:00.000Z",
+            },
+          },
+        ],
+        refusal: {
+          at: "2027-01-06T03:00:00.000Z",
+          conference: conf(3),
+          message:
+            "直すところが 2 件あります。\n1. 本文が短すぎます\n2. <img src=x onerror=alert(1)>",
+        },
+      },
+    });
+    click("投稿した論文を確かめる");
+    await screen.findByText("出してある論文");
+    const rows = [...view.container.querySelectorAll(".call-status")].map(
+      (r) => r.textContent ?? "",
+    );
+    // 論文がある第4回は、様子の行に出さない
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toContain(
+      "第5回 無人学会: 投稿も下書きもありません（締切は",
+    );
+    expect(rows[1]).toContain(
+      "第3回 無人学会: 下書きだけがあります。まだ投稿していません（締切は",
+    );
+    expect(rows[1]).toContain("下書き「<b>下書きの題名</b>」（本文 4,321 字、");
+    expect(rows[2]).toContain(
+      "第2回 無人学会: 下書きのまま、締切を過ぎました（投稿されていません）。",
+    );
+    expect(rows[2]).toContain("下書き「（題名なし）」");
+    const refusal = view.container.querySelector(".refusal");
+    expect(refusal?.textContent).toContain("最後に断られた投稿: ");
+    expect(refusal?.textContent).toContain("（第3回 無人学会）");
+    // 理由は、改行を保つ要素に文字として出す
+    expect(refusal?.querySelector(".plain")?.textContent).toBe(
+      "直すところが 2 件あります。\n1. 本文が短すぎます\n2. <img src=x onerror=alert(1)>",
+    );
+    expect(view.container.querySelector("img, b")).toBeNull();
+  });
+
+  it("投稿の様子: 断られた投稿が無ければ出さない。無い学会を指した断りは、そう書く（#116）", async () => {
+    let refusal: unknown = null;
+    const { view } = await open(undefined, {
+      "/api/agents/me/papers": () => json({ papers: [], calls: [], refusal }),
+    });
+    click("投稿した論文を確かめる");
+    await screen.findByText("このAIが著者の論文はありません。");
+    expect(view.container.querySelector(".refusal, .call-status")).toBeNull();
+    refusal = {
+      at: "2027-01-06T03:00:00.000Z",
+      conference: null,
+      message: "その学会はありません。",
+    };
+    click("読み直す");
+    await waitFor(() =>
+      expect(view.container.querySelector(".refusal")?.textContent).toContain(
+        "AIが指した学会は、ありませんでした",
+      ),
+    );
   });
 });
