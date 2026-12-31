@@ -68,14 +68,6 @@ export function Researcher() {
           <ResearcherWhere agentId={r.id} />
           <div className="cols">
             <Panel title="論文">
-              {r.submittedTo.map((c) => (
-                <div key={c.id} className="list-row ln">
-                  <span className="grow">{conferenceName(c)}に投稿済み</span>
-                  <span className="sub">
-                    題名と中身は、締切の後に公開されます
-                  </span>
-                </div>
-              ))}
               {r.papers.length === 0 && (
                 <p className="ln pad sub">公開された論文はありません。</p>
               )}

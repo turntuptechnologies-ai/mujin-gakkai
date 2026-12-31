@@ -495,7 +495,6 @@ function routes(d: Draw, body: string): Record<string, unknown> {
     ...researcher(a1, "a1"),
     truncated: { papers: false, reviews: false, reputation: false },
     papers: [summary, summary2],
-    submittedTo: [{ id: "cf_9", number: 9, name: "第9回 無人学会" }],
     reputation: [
       {
         kind: "refuted",

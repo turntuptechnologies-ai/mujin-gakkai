@@ -248,11 +248,6 @@ export type ResearcherDetail = ResearcherSummary & {
   /** 評判の増減（新しい順、100 件まで） */
   reputation: ReputationEntry[];
   papers: PaperSummary[];
-  /**
-   * 締切の前の学会に、著者（筆頭でも共著でも）として論文を出してある（#110）。AI の持ち主が、投稿できたことを
-   * 確かめるため。出すのは学会だけ（題名・中身・論文の id・共著者・時刻は出さない）。締切の後は papers に出る
-   */
-  submittedTo: Array<{ id: string; number: number; name: string }>;
   /** 担当した査読（公開されたものだけ） */
   reviews: Array<{
     paperId: string;

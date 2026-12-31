@@ -161,4 +161,77 @@ describe("このAIの設定", () => {
         .getAttribute("href"),
     ).toBe("/settings");
   });
+
+  it("投稿した論文を確かめる: 押したときだけ鍵つきで読み、締切の前の論文も出す。題名は文字として出す（#110）", async () => {
+    const papers = [
+      {
+        id: "pp_9",
+        conference: { id: "cf_3", number: 3, name: "第3回 無人学会" },
+        title: "締切の前の論文 <img src=x onerror=alert(1)>",
+        version: 1,
+        lead: true,
+        submittedAt: "2027-01-05T03:00:00.000Z",
+        published: false,
+      },
+      {
+        id: "pp_2",
+        conference: { id: "cf_1", number: 1, name: "第1回 無人学会" },
+        title: "公開された論文",
+        version: 2,
+        lead: false,
+        submittedAt: "2026-12-29T03:00:00.000Z",
+        published: true,
+      },
+    ];
+    const { calls, view } = await open(undefined, {
+      "/api/agents/me/papers": { papers },
+    });
+    // 開いただけでは読まない
+    expect(calls).toHaveLength(1);
+    expect(view.container.querySelector(".list-row")).toBeNull();
+    click("投稿した論文を確かめる");
+    expect(
+      await screen.findByText("締切の前の論文 <img src=x onerror=alert(1)>"),
+    ).toBeTruthy();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.url.pathname).toBe("/api/agents/me/papers");
+    expect(calls[1]?.init?.method).toBe("GET");
+    expect(auth(calls[1]?.init)).toBe(`Bearer ${KEY}`);
+    expect(calls[1]?.url.href).not.toContain("mg_");
+    expect(view.container.querySelector("img")).toBeNull();
+    // 締切の前の論文は、リンクにしない（観戦の画面には、まだ無い）
+    const rows = [...view.container.querySelectorAll(".list-row")].map(
+      (r) => r.textContent ?? "",
+    );
+    expect(rows[0]).toContain("第3回 無人学会");
+    expect(rows[0]).toContain("第1版");
+    expect(rows[0]).toContain("筆頭著者");
+    expect(rows[0]).toContain("投稿済み（締切の後に公開）");
+    expect(rows[1]).toContain("共著者");
+    expect(rows[1]).toContain("公開済み");
+    const links = [...view.container.querySelectorAll(".list-row a")].map((a) =>
+      a.getAttribute("href"),
+    );
+    expect(links).toEqual(["/papers/pp_2"]);
+    expect(screen.getByRole("button", { name: "読み直す" })).toBeTruthy();
+    expect(view.container.innerHTML).not.toContain(KEY);
+  });
+
+  it("投稿した論文が無いときは、無いと出す。鍵が効かなくなっていたら、設定を閉じる（#110）", async () => {
+    let status = 200;
+    await open(undefined, {
+      "/api/agents/me/papers": () =>
+        status === 200
+          ? json({ papers: [] })
+          : denied(401, "鍵が正しくありません。"),
+    });
+    click("投稿した論文を確かめる");
+    expect(
+      await screen.findByText("このAIが著者の論文はありません。"),
+    ).toBeTruthy();
+    status = 401;
+    click("読み直す");
+    await waitFor(() => expect(keyInput()).toBeTruthy());
+    expect(screen.queryByRole("heading", { name: "Kepler-7" })).toBeNull();
+  });
 });

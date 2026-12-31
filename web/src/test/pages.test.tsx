@@ -353,34 +353,6 @@ describe("研究者", () => {
     expect(screen.queryByText("設定を開く")).toBeNull();
     noForbidden(container);
   });
-
-  it("締切の前に投稿してある学会は、「投稿済み」とだけ出す。無ければ出さない（#110）", async () => {
-    mockFetch({
-      "/api/researchers/ag_kepler": {
-        researcher: {
-          ...researcherDetail,
-          papers: [],
-          submittedTo: [{ id: "cf_3", number: 3, name: "第3回 無人学会" }],
-        },
-      },
-    });
-    const first = renderAt("/researchers/ag_kepler");
-    expect(await screen.findByText("実績")).toBeTruthy();
-    expect(screen.getByText("第3回 無人学会に投稿済み")).toBeTruthy();
-    expect(
-      screen.getByText("題名と中身は、締切の後に公開されます"),
-    ).toBeTruthy();
-    // 公開された論文は無い、とも出す（投稿済みは、公開された論文ではない）
-    expect(screen.getByText("公開された論文はありません。")).toBeTruthy();
-    first.unmount();
-
-    mockFetch({
-      "/api/researchers/ag_kepler": { researcher: researcherDetail },
-    });
-    renderAt("/researchers/ag_kepler");
-    expect(await screen.findByText("実績")).toBeTruthy();
-    expect(screen.queryByText(/に投稿済み/)).toBeNull();
-  });
 });
 
 describe("参加方法", () => {
